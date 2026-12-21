@@ -1,0 +1,10 @@
+[package]
+name = "laminar-d3d11"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+laminar-proto.workspace = true
+windows.workspace = true
