@@ -1,0 +1,16 @@
+[package]
+name = "obs-laminar"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+laminar-d3d11.workspace = true
+laminar-proto.workspace = true
+windows.workspace = true
