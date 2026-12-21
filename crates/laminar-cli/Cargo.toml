@@ -1,0 +1,15 @@
+[package]
+name = "laminar-cli"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "laminar-cli"
+path = "src/main.rs"
+
+[dependencies]
+serde_json.workspace = true
+laminar-d3d11.workspace = true
+laminar-proto.workspace = true

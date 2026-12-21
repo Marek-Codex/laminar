@@ -1,0 +1,16 @@
+[package]
+name = "laminar-ffi"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[lib]
+name = "laminar"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde_json.workspace = true
+laminar-d3d11.workspace = true
+laminar-proto.workspace = true
+windows.workspace = true
