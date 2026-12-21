@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "laminar-ipc"
+version = "1.0.0"
+description = "Zero-dependency Python ctypes bindings for Laminar (zero-copy Windows GPU video & synced audio IPC with Spout2 compatibility)."
+license = { text = "MIT" }
+authors = [{ name = "MarekCodex (Plexus Forge)" }]
+requires-python = ">=3.9"
+keywords = ["laminar", "spout2", "gpu", "ipc", "d3d11", "obs", "video", "streaming"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Video",
+]
+
+[project.urls]
+Homepage = "https://github.com/Marek-Codex/laminar"
+Repository = "https://github.com/Marek-Codex/laminar"
+Issues = "https://github.com/Marek-Codex/laminar/issues"
+
+[tool.setuptools]
+py-modules = ["laminar"]
