@@ -1,0 +1,10 @@
+/target
+/dist
+/.build
+/.deps
+bindings/csharp/bin/
+bindings/csharp/obj/
+*.pdb
+*.tmp
+__pycache__/
+*.pyc
