@@ -10,16 +10,17 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "laminar-cli"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "laminar-d3d11",
  "laminar-proto",
  "serde_json",
+ "windows",
 ]
 
 [[package]]
 name = "laminar-d3d11"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "laminar-proto",
  "windows",
@@ -27,7 +28,7 @@ dependencies = [
 
 [[package]]
 name = "laminar-ffi"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "laminar-d3d11",
  "laminar-proto",
@@ -37,7 +38,7 @@ dependencies = [
 
 [[package]]
 name = "laminar-proto"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "serde",
  "windows",
@@ -51,7 +52,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "obs-laminar"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "laminar-d3d11",
  "laminar-proto",

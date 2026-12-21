@@ -1,5 +1,5 @@
 /*
- * Laminar C++17 Header-Only RAII Wrapper (v1.0.0)
+ * Laminar C++17 Header-Only RAII Wrapper (v1.1.0)
  * Wraps include/laminar.h with movable, non-copyable handles and zero external dependencies.
  *
  * Copyright (c) 2026 MarekCodex (Plexus Forge) — MIT License.

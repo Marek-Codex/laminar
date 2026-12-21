@@ -35,7 +35,7 @@ A zero-copy Windows GPU video and lock-free synced PCM audio IPC framework, mult
 | Synced audio IPC | None | Lock-free multi-reader interleaved `f32` PCM ring (`65,536` frames × up to 8 ch) |
 | Cross-GPU adapters | Fails or requires manual copy | Lazy on-demand CPU staging mirror (`0%` CPU cost on same GPU) |
 | Crashed sender cleanup | Leaves stale names in `SpoutSenderNames` | Automatic **dead-PID reaping** (+ `laminar-cli clean`) |
-| External runtime DLLs | Requires `SpoutLibrary.dll` | **Zero** (`obs-laminar.dll` ~388 KB; `laminar.dll` zero Qt6/Spout deps) |
+| External runtime DLLs | Requires `SpoutLibrary.dll` | **Zero** (`obs-laminar.dll` ~409 KB; `laminar.dll` zero Qt6/Spout deps) |
 | Existing Spout2 apps | Native | **100% wire-compatible** (Dual mode broadcasts both simultaneously) |
 
 ---
@@ -44,9 +44,9 @@ A zero-copy Windows GPU video and lock-free synced PCM audio IPC framework, mult
 
 ### Installation
 
-1. **Windows Installer (Recommended):** Download **`obs-laminar-1.0.0-windows-x64-installer.exe`** from [Releases](https://github.com/Marek-Codex/laminar/releases), close OBS Studio, and run it.
+1. **Windows Installer (Recommended):** Download **`obs-laminar-1.1.0-windows-x64-installer.exe`** from [Releases](https://github.com/Marek-Codex/laminar/releases), close OBS Studio, and run it.
    - Detects running OBS, handles upgrades/repairs cleanly, and registers in Windows **Installed Apps**.
-2. **Portable ZIP:** Download **`obs-laminar-1.0.0-windows-x64.zip`**, close OBS, and extract `obs-laminar` into `C:\ProgramData\obs-studio\plugins\`.
+2. **Portable ZIP:** Download **`obs-laminar-1.1.0-windows-x64.zip`**, close OBS, and extract `obs-laminar` into `C:\ProgramData\obs-studio\plugins\`.
 
 ### What You Get Inside OBS
 
@@ -54,16 +54,33 @@ A zero-copy Windows GPU video and lock-free synced PCM audio IPC framework, mult
   - **Sender** (defaults to *Use first available sender*, also includes *Follow active Spout2 sender* and every live Laminar/Spout2 feed)
   - **Refresh Sender List**
   - **Composite Mode** (*Auto (Default)*, *Premultiplied Alpha*, *Straight Alpha*, *Opaque*)
-  - **`Show Advanced Options`** *(collapsed by default)* — exposes *Color Space*, *When Sender Disconnects*, and *Receive Synced Audio* (stays active automatically while collapsed)
-- **Source Effect Filters → `Laminar Video Output`** — Share any single source or scene zero-copy in Dual, Laminar-only, or Spout2-only mode.
-- **Tools → `Laminar Program Output...`** — Clean Plexus Forge Qt6 settings window with live `LIVE · W×H` status pill, frame counter, active stream inspector, and one-click **Clean Orphans**.
+  - **`Show Advanced Options`** *(collapsed by default)* — exposes *Backup Sender* (auto-failover with automatic primary recovery), *Color Space*, *When Sender Disconnects*, and *Receive Synced Audio* (Mono through **7.1**, stays active automatically while collapsed)
+- **Source Effect Filters → `Laminar Video Output`** — Share any single source or scene zero-copy in Dual, Laminar-only, or Spout2-only mode, with an **Include Audio** toggle (on by default).
+- **Tools → `Laminar Program Output...`** — Clean Plexus Forge Qt6 settings window with live `LIVE · W×H` status pill, selectable **Audio Track (Track 1–6 or Video Only)**, **Settings → Hotkeys** start/stop pair, frame counter, active stream inspector, and one-click **Clean Orphans**.
+
+---
+
+## Performance Benchmarks
+
+Measured locally with `.\laminar-cli.exe bench --frames 500` on **NVIDIA GeForce RTX 5060 Ti** (`500` iterations after `20` warmup frames, single-process standalone D3D11 sender → receiver):
+
+| Scenario | p50 (µs) | p99 (µs) | Max FPS/s | Delivered |
+| --- | ---: | ---: | ---: | ---: |
+| `1920x1080 BGRA8` (Zero-Copy NT Handle + Fence) | 19.1 | 123.3 | 52,356 | 500/500 |
+| `2560x1440 BGRA8` (Zero-Copy NT Handle + Fence) | 19.8 | 159.8 | 50,505 | 500/500 |
+| `3840x2160 RGBA16F HDR` (Zero-Copy NT Handle + Fence) | 159.7 | 374.7 | 6,262 | 500/500 |
+| `1920x1080 BGRA8` (Cross-GPU Staging Fallback) | 1,626.3 | 2,674.3 | 615 | 500/500 |
+| `48 kHz Stereo Audio` (`480` frames / `10 ms` chunk) | 1.4 | 7.8 | 714,286 | 500/500 |
+
+> Numbers measure CPU-side submit + poll round-trip latency (including fence/copy scheduling), not end-to-end display scan-out. Run `laminar-cli.exe bench --frames 500` to reproduce on your own GPU.
 
 ---
 
 ## For Developers (Multi-Language SDK)
 
-Download **`laminar-sdk-1.0.0-windows-x64.zip`** from [Releases](https://github.com/Marek-Codex/laminar/releases). It includes `laminar.dll`, `laminar.dll.lib`, `laminar-cli.exe`, C99 & C++17 headers, a relocatable CMake config, C#/.NET/Unity & Python bindings, runnable examples, and the frozen wire protocol spec.
+Download **`laminar-sdk-1.1.0-windows-x64.zip`** from [Releases](https://github.com/Marek-Codex/laminar/releases). It includes `laminar.dll`, `laminar.dll.lib`, `laminar-cli.exe`, C99 & C++17 headers, a relocatable CMake config, C#/.NET/Unity & Python bindings, runnable examples, and the frozen wire protocol spec.
 
+- **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 - **Integration Guide:** [docs/INTEGRATION.md](docs/INTEGRATION.md)
 - **Frozen Wire Spec:** [docs/PROTOCOL.md](docs/PROTOCOL.md)
 - **CMake:** `find_package(Laminar REQUIRED)` → links `Laminar::laminar`
@@ -114,6 +131,7 @@ laminar_sender_destroy(s);
 .\laminar-cli.exe list                     # Show all active Laminar & Spout2 senders
 .\laminar-cli.exe list --json              # Machine-readable stream list
 .\laminar-cli.exe test-send --name "Test"  # Animated alpha test card + 440 Hz stereo audio
+.\laminar-cli.exe bench --frames 500       # Reproducible GPU + audio latency benchmark
 .\laminar-cli.exe clean                    # Reap dead/orphaned Laminar & Spout2 slots
 ```
 

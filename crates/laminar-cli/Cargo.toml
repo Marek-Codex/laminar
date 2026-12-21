@@ -13,3 +13,4 @@ path = "src/main.rs"
 serde_json.workspace = true
 laminar-d3d11.workspace = true
 laminar-proto.workspace = true
+windows.workspace = true

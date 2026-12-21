@@ -1,7 +1,7 @@
 $ErrorActionPreference = "Stop"
 
 $Root = Split-Path -Parent $PSScriptRoot
-$Version = "1.0.0"
+$Version = "1.1.0"
 $StageRoot = Join-Path $Root "dist\stage"
 $PluginStage = Join-Path $StageRoot "obs-laminar"
 $BinStage = Join-Path $PluginStage "bin\64bit"

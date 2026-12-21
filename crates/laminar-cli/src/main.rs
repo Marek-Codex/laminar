@@ -1,12 +1,19 @@
 //! Diagnostic inspector, orphan cleaner, and animated GPU + Audio test sender for Laminar & Spout2.
 
-use laminar_d3d11::LaminarSender;
-use laminar_proto::types::DXGI_FORMAT_B8G8R8A8_UNORM;
+use laminar_d3d11::{LaminarReceiver, LaminarSender, PollStatus, SenderSelector};
+use laminar_proto::types::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT};
 use laminar_proto::{
     clean_all_orphans, discover_streams, dxgi_format_name, qpc_now_ns, AlphaMode, BroadcastMode,
     ColorSpace, ProtocolKind,
 };
 use std::time::{Duration, Instant};
+use windows::core::Interface;
+use windows::Win32::Graphics::Direct3D11::{
+    ID3D11Device, ID3D11Texture2D, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE,
+    D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
+};
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 
 fn arg_val<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
     args.windows(2)
@@ -184,6 +191,234 @@ fn cmd_test_send(args: &[String]) {
     }
 }
 
+fn gpu_adapter_name(device: &ID3D11Device) -> String {
+    let Ok(dxgi_dev) = device.cast::<IDXGIDevice>() else {
+        return "Unknown GPU".to_string();
+    };
+    let Ok(adapter) = (unsafe { dxgi_dev.GetAdapter() }) else {
+        return "Unknown GPU".to_string();
+    };
+    let Ok(desc) = (unsafe { adapter.GetDesc() }) else {
+        return "Unknown GPU".to_string();
+    };
+    let end = desc
+        .Description
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(desc.Description.len());
+    String::from_utf16_lossy(&desc.Description[..end])
+}
+
+fn create_gpu_texture(
+    device: &ID3D11Device,
+    width: u32,
+    height: u32,
+    dxgi_format: u32,
+) -> Result<ID3D11Texture2D, String> {
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: width,
+        Height: height,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT(dxgi_format as i32),
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
+        CPUAccessFlags: 0,
+        MiscFlags: 0,
+    };
+    let mut tex: Option<ID3D11Texture2D> = None;
+    unsafe {
+        device
+            .CreateTexture2D(&desc, None, Some(&mut tex))
+            .map_err(|e| format!("CreateTexture2D({width}x{height}) failed: {e}"))?;
+    }
+    tex.ok_or_else(|| "CreateTexture2D returned null texture".to_string())
+}
+
+fn percentile_us(samples: &mut [u64], pct: f64) -> f64 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    samples.sort_unstable();
+    let idx = (((samples.len() - 1) as f64) * pct).round() as usize;
+    samples[idx.min(samples.len() - 1)] as f64 / 1000.0
+}
+
+fn bench_video_scenario(
+    label: &str,
+    width: u32,
+    height: u32,
+    dxgi_format: u32,
+    force_cross_gpu: bool,
+    frames: usize,
+) -> (f64, f64, f64) {
+    let name = format!("LaminarBench_{}", std::process::id());
+    let mut sender = LaminarSender::new_standalone(
+        &name,
+        BroadcastMode::LaminarOnly,
+        AlphaMode::Opaque,
+        ColorSpace::Srgb,
+    )
+    .expect("failed to initialize standalone D3D11 sender");
+    let mut receiver = LaminarReceiver::new_standalone().expect("failed to initialize receiver");
+    receiver.set_force_cross_gpu_fallback(force_cross_gpu);
+    let selector = SenderSelector::Pinned(name);
+    let tex = create_gpu_texture(sender.device(), width, height, dxgi_format)
+        .expect("failed to allocate GPU source texture");
+
+    // Warm up ring creation, NT handle / fence opening, and (if enabled) cross-GPU staging mirror.
+    for _ in 0..20 {
+        let ts = now_ns();
+        sender
+            .submit_texture(&tex, ts)
+            .expect("warmup submit_texture failed");
+        let _ = receiver.poll_frame(&selector);
+    }
+
+    let mut samples_ns = Vec::with_capacity(frames);
+    let mut received = 0usize;
+    for _ in 0..frames {
+        let t0 = now_ns();
+        sender
+            .submit_texture(&tex, t0)
+            .expect("bench submit_texture failed");
+        if matches!(receiver.poll_frame(&selector), PollStatus::Updated(_)) {
+            received += 1;
+        }
+        let t1 = now_ns();
+        samples_ns.push(t1.saturating_sub(t0));
+    }
+
+    let p50 = percentile_us(&mut samples_ns, 0.50);
+    let p99 = percentile_us(&mut samples_ns, 0.99);
+    let max_fps = if p50 > 0.0 { 1_000_000.0 / p50 } else { 0.0 };
+    println!(
+        "{:<34} {:>9.1} {:>9.1} {:>10.0}   ({received}/{frames} frames)",
+        label, p50, p99, max_fps
+    );
+    (p50, p99, max_fps)
+}
+
+fn bench_audio_ring(frames: usize) {
+    let name = format!("LaminarBenchAudio_{}", std::process::id());
+    let mut sender = LaminarSender::new_standalone(
+        &name,
+        BroadcastMode::LaminarOnly,
+        AlphaMode::Opaque,
+        ColorSpace::Srgb,
+    )
+    .expect("failed to initialize standalone D3D11 sender");
+    let mut receiver = LaminarReceiver::new_standalone().expect("failed to initialize receiver");
+    let selector = SenderSelector::Pinned(name);
+    let tex = create_gpu_texture(sender.device(), 64, 64, DXGI_FORMAT_B8G8R8A8_UNORM)
+        .expect("failed to allocate tiny GPU texture");
+
+    let chunk_frames = 480usize; // 10 ms @ 48 kHz
+    let tx_buf = vec![0.125f32; chunk_frames * 2];
+    let mut rx_buf = Vec::with_capacity(chunk_frames * 2);
+
+    // Publish initial video frame + audio chunk so the ring exists before the receiver attaches.
+    let ts = now_ns();
+    sender
+        .submit_texture(&tex, ts)
+        .expect("initial frame failed");
+    sender
+        .submit_audio(&tx_buf, 2, 48_000, ts)
+        .expect("initial audio failed");
+    let _ = receiver.poll_frame(&selector);
+    for _ in 0..20 {
+        let ts = now_ns();
+        sender
+            .submit_audio(&tx_buf, 2, 48_000, ts)
+            .expect("audio warmup failed");
+        let _ = receiver.poll_audio(&mut rx_buf, chunk_frames);
+    }
+
+    let mut samples_ns = Vec::with_capacity(frames);
+    let mut got_chunks = 0usize;
+    for _ in 0..frames {
+        let t0 = now_ns();
+        sender
+            .submit_audio(&tx_buf, 2, 48_000, t0)
+            .expect("audio bench submit failed");
+        if receiver.poll_audio(&mut rx_buf, chunk_frames).is_some() {
+            got_chunks += 1;
+        }
+        let t1 = now_ns();
+        samples_ns.push(t1.saturating_sub(t0));
+    }
+
+    let p50 = percentile_us(&mut samples_ns, 0.50);
+    let p99 = percentile_us(&mut samples_ns, 0.99);
+    let rate = if p50 > 0.0 { 1_000_000.0 / p50 } else { 0.0 };
+    println!(
+        "{:<34} {:>9.1} {:>9.1} {:>10.0}   ({got_chunks}/{frames} chunks)",
+        "48 kHz Stereo Audio (480f / 10ms)", p50, p99, rate
+    );
+}
+
+fn cmd_bench(args: &[String]) {
+    let frames: usize = arg_val(args, "--frames")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(500)
+        .clamp(10, 50_000);
+
+    let probe = LaminarSender::new_standalone(
+        &format!("LaminarBenchProbe_{}", std::process::id()),
+        BroadcastMode::LaminarOnly,
+        AlphaMode::Opaque,
+        ColorSpace::Srgb,
+    )
+    .expect("failed to probe GPU adapter");
+    let gpu = gpu_adapter_name(probe.device());
+    drop(probe);
+
+    println!("Laminar Benchmark — GPU: {gpu} | {frames} iterations (+20 warmup)");
+    println!(
+        "{:<34} {:>9} {:>9} {:>10}",
+        "SCENARIO", "p50 (µs)", "p99 (µs)", "MAX FPS/s"
+    );
+    println!("{}", "-".repeat(72));
+
+    bench_video_scenario(
+        "1920x1080 BGRA8 (Zero-Copy)",
+        1920,
+        1080,
+        DXGI_FORMAT_B8G8R8A8_UNORM,
+        false,
+        frames,
+    );
+    bench_video_scenario(
+        "2560x1440 BGRA8 (Zero-Copy)",
+        2560,
+        1440,
+        DXGI_FORMAT_B8G8R8A8_UNORM,
+        false,
+        frames,
+    );
+    bench_video_scenario(
+        "3840x2160 RGBA16F HDR (Zero-Copy)",
+        3840,
+        2160,
+        DXGI_FORMAT_R16G16B16A16_FLOAT,
+        false,
+        frames,
+    );
+    bench_video_scenario(
+        "1920x1080 BGRA8 (Cross-GPU)",
+        1920,
+        1080,
+        DXGI_FORMAT_B8G8R8A8_UNORM,
+        true,
+        frames,
+    );
+    bench_audio_ring(frames);
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let sub = args.get(1).map(String::as_str).unwrap_or("list");
@@ -191,11 +426,13 @@ fn main() {
         "list" => cmd_list(&args[2..]),
         "clean" => cmd_clean(),
         "test-send" => cmd_test_send(&args[2..]),
+        "bench" => cmd_bench(&args[2..]),
         "-h" | "--help" | "help" => {
             println!("Usage:");
             println!("  laminar-cli list [--json]");
             println!("  laminar-cli clean");
             println!("  laminar-cli test-send [--name <name>] [--width <w>] [--height <h>] [--fps <fps>] [--frames <n>] [--mode dual|laminar|spout2] [--no-audio]");
+            println!("  laminar-cli bench [--frames <n>]");
         }
         other => {
             eprintln!("Unknown command: {other}");
