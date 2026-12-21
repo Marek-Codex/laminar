@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Unit tests
+        run: cargo test --workspace --lib --target x86_64-pc-windows-msvc
+
+      - name: Build release SDK & CLI
+        run: cargo build -p laminar-ffi -p laminar-cli --release --target x86_64-pc-windows-msvc
+
+      - uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Compile C99 & C++17 SDK examples (/W4 /WX)
+        shell: pwsh
+        run: |
+          $Out = Join-Path $env:RUNNER_TEMP "laminar-ci"
+          New-Item -ItemType Directory -Force -Path $Out | Out-Null
+          $Lib = "target\x86_64-pc-windows-msvc\release\laminar.dll.lib"
+          cl /nologo /W4 /WX /I include examples\c_sender.c $Lib "/Fe:$Out\c_sender.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cl /nologo /std:c++17 /EHsc /W4 /WX /I include examples\cpp_sender.cpp $Lib "/Fe:$Out\cpp_sender.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Build C# bindings project
+        run: dotnet build bindings/csharp/PlexusForge.Laminar.csproj -c Release
