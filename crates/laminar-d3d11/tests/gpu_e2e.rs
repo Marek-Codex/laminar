@@ -364,3 +364,62 @@ fn e2e_dual_dedup_and_cross_gpu_staging_fallback() {
     let last = out.len() - 4;
     assert_eq!(&out[last..], &[240, 30, 180, 255]);
 }
+
+#[test]
+fn e2e_concurrent_audio_sender_and_multichannel_5_1() {
+    let name = unique_name("Audio51");
+    let (w, h) = (64u32, 36u32);
+    let mut sender = LaminarSender::new_standalone(
+        &name,
+        BroadcastMode::Dual,
+        AlphaMode::Premultiplied,
+        ColorSpace::Srgb,
+    )
+    .expect("standalone Dual sender");
+    let audio_tx = sender.audio_sender();
+
+    // Publish initial video frame so generation becomes active.
+    let frame = vec![0x7Fu8; (w * h * 4) as usize];
+    sender
+        .submit_cpu_bytes(&frame, w, h, w * 4, DXGI_FORMAT_B8G8R8A8_UNORM, 1_000)
+        .expect("submit initial video frame");
+
+    // Push 6-channel (5.1) 48 kHz interleaved float32 audio from a separate thread.
+    let channels = 6usize;
+    let frames = 256usize;
+    let mut expected = Vec::with_capacity(frames * channels);
+    for f in 0..frames {
+        for c in 0..channels {
+            expected.push((f as f32 * 0.001) + (c as f32 * 0.1));
+        }
+    }
+    let expected_clone = expected.clone();
+    let audio_thread = std::thread::spawn(move || {
+        audio_tx
+            .submit_audio(&expected_clone, channels as u32, 48_000, 42_000)
+            .expect("concurrent 5.1 submit_audio");
+    });
+
+    // Simultaneously submit another video frame on the sender thread.
+    sender
+        .submit_cpu_bytes(&frame, w, h, w * 4, DXGI_FORMAT_B8G8R8A8_UNORM, 2_000)
+        .expect("submit second video frame");
+    audio_thread.join().expect("audio thread join");
+
+    let mut receiver = LaminarReceiver::new_standalone().expect("standalone receiver");
+    let selector = SenderSelector::Pinned(name);
+    let PollStatus::Updated(meta) = receiver.poll_frame(&selector) else {
+        panic!("expected Updated frame");
+    };
+    assert!(meta.has_audio);
+
+    let mut got_audio = Vec::new();
+    let chunk = receiver
+        .poll_audio(&mut got_audio, 1024)
+        .expect("expected 5.1 audio chunk");
+    assert_eq!(chunk.channels, 6);
+    assert_eq!(chunk.sample_rate, 48_000);
+    assert_eq!(chunk.frames, frames);
+    assert_eq!(chunk.timestamp_ns, 42_000);
+    assert_eq!(got_audio, expected);
+}

@@ -17,6 +17,7 @@ use laminar_proto::types::{
 };
 use laminar_proto::win32_ipc::{to_wide_nul, MappedView, OwnedHandle};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Graphics::Direct3D11::{
     ID3D11Device, ID3D11Device5, ID3D11DeviceContext, ID3D11DeviceContext4, ID3D11Fence,
@@ -51,6 +52,117 @@ struct Spout2Mirror {
     handle: Spout2SenderHandle,
 }
 
+/// Thread-safe handle for pushing interleaved `f32` PCM audio from an audio thread
+/// while video submits concurrently on the graphics thread.
+#[derive(Clone)]
+pub struct LaminarAudioSender {
+    id_hex: String,
+    control_view: Option<Arc<MappedView>>,
+    shared_generation: Arc<AtomicU64>,
+    inner: Arc<Mutex<Option<(u64, AudioRingWriter)>>>,
+}
+
+impl LaminarAudioSender {
+    fn write_locked(
+        &self,
+        view: &MappedView,
+        guard: &mut Option<(u64, AudioRingWriter)>,
+        interleaved_f32: &[f32],
+        channels: u32,
+        sample_rate: u32,
+        timestamp_ns: u64,
+    ) -> Result<(), String> {
+        let gen = self.shared_generation.load(Ordering::Acquire);
+        if gen == 0 {
+            return Ok(());
+        }
+        let need_ring = match guard.as_ref() {
+            Some((open_gen, writer)) => *open_gen != gen || !writer.matches(sample_rate, channels),
+            None => true,
+        };
+        if need_ring {
+            let name = audio_map_name(&self.id_hex, gen);
+            let writer = AudioRingWriter::create(&name, sample_rate, channels)
+                .ok_or_else(|| "failed to create Laminar audio ring".to_string())?;
+            *guard = Some((gen, writer));
+            unsafe {
+                let cb = view.ptr as *mut LaminarControlBlock;
+                (&*(std::ptr::addr_of!((*cb).has_audio) as *const AtomicU32))
+                    .store(1, Ordering::Release);
+            }
+        }
+        if let Some((_, ref mut writer)) = *guard {
+            writer.push(interleaved_f32, timestamp_ns);
+        }
+        Ok(())
+    }
+
+    /// Publishes interleaved float32 PCM audio into the sender's lock-free broadcast ring.
+    /// Returns `Ok(())` without blocking if the sender hasn't published its first video frame yet.
+    pub fn submit_audio(
+        &self,
+        interleaved_f32: &[f32],
+        channels: u32,
+        sample_rate: u32,
+        timestamp_ns: u64,
+    ) -> Result<(), String> {
+        let Some(ref view) = self.control_view else {
+            return Err(
+                "audio broadcast requires Laminar Native mode (Dual or LaminarOnly)".to_string(),
+            );
+        };
+        if sample_rate == 0 || channels == 0 || channels > 8 {
+            return Err("invalid audio sample rate or channel count".to_string());
+        }
+        if self.shared_generation.load(Ordering::Acquire) == 0 {
+            return Ok(());
+        }
+        let Ok(mut guard) = self.inner.lock() else {
+            return Ok(());
+        };
+        self.write_locked(
+            view,
+            &mut guard,
+            interleaved_f32,
+            channels,
+            sample_rate,
+            timestamp_ns,
+        )
+    }
+
+    /// Non-blocking variant for real-time audio callbacks (`try_lock`).
+    pub fn try_submit_audio(
+        &self,
+        interleaved_f32: &[f32],
+        channels: u32,
+        sample_rate: u32,
+        timestamp_ns: u64,
+    ) -> Result<(), String> {
+        let Some(ref view) = self.control_view else {
+            return Err(
+                "audio broadcast requires Laminar Native mode (Dual or LaminarOnly)".to_string(),
+            );
+        };
+        if sample_rate == 0 || channels == 0 || channels > 8 {
+            return Err("invalid audio sample rate or channel count".to_string());
+        }
+        if self.shared_generation.load(Ordering::Acquire) == 0 {
+            return Ok(());
+        }
+        let Ok(mut guard) = self.inner.try_lock() else {
+            return Ok(());
+        };
+        self.write_locked(
+            view,
+            &mut guard,
+            interleaved_f32,
+            channels,
+            sample_rate,
+            timestamp_ns,
+        )
+    }
+}
+
 pub struct LaminarSender {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
@@ -67,11 +179,12 @@ pub struct LaminarSender {
     frame_counter: u64,
     generation: u64,
 
-    control_view: Option<MappedView>,
+    control_view: Option<Arc<MappedView>>,
     _dir_keepalive: Option<DirectoryKeepAlive>,
+    shared_generation: Arc<AtomicU64>,
+    audio_handle: LaminarAudioSender,
     laminar_ring: Option<LaminarGpuRing>,
     spout2: Option<Spout2Mirror>,
-    audio_ring: Option<AudioRingWriter>,
     cpu_upload_tex: Option<ID3D11Texture2D>,
     force_staging: bool,
 }
@@ -106,10 +219,18 @@ impl LaminarSender {
                     register_sender_in_directory(name, &id_hex, pid).ok_or_else(|| {
                         "failed to register sender in LaminarDirectory_v1".to_string()
                     })?;
-                (Some(view), Some(keepalive))
+                (Some(Arc::new(view)), Some(keepalive))
             } else {
                 (None, None)
             };
+
+        let shared_generation = Arc::new(AtomicU64::new(0));
+        let audio_handle = LaminarAudioSender {
+            id_hex: id_hex.clone(),
+            control_view: control_view.clone(),
+            shared_generation: shared_generation.clone(),
+            inner: Arc::new(Mutex::new(None)),
+        };
 
         Ok(Self {
             device,
@@ -127,9 +248,10 @@ impl LaminarSender {
             generation: 0,
             control_view,
             _dir_keepalive: dir_keepalive,
+            shared_generation,
+            audio_handle,
             laminar_ring: None,
             spout2: None,
-            audio_ring: None,
             cpu_upload_tex: None,
             force_staging: false,
         })
@@ -160,6 +282,11 @@ impl LaminarSender {
 
     pub fn frame_count(&self) -> u64 {
         self.frame_counter
+    }
+
+    /// Returns a thread-safe audio handle that can publish synced PCM audio from another thread.
+    pub fn audio_sender(&self) -> LaminarAudioSender {
+        self.audio_handle.clone()
     }
 
     pub fn set_alpha_mode(&mut self, alpha_mode: AlphaMode) {
@@ -213,7 +340,9 @@ impl LaminarSender {
         let gen = self.generation;
 
         // Clear audio ring across generation change so receivers re-open the matching name.
-        self.audio_ring = None;
+        if let Ok(mut guard) = self.audio_handle.inner.lock() {
+            *guard = None;
+        }
         if let Some(ref view) = self.control_view {
             unsafe {
                 let cb = view.ptr as *mut LaminarControlBlock;
@@ -319,6 +448,7 @@ impl LaminarSender {
                         .store(gen, Ordering::Release);
                 }
             }
+            self.shared_generation.store(gen, Ordering::Release);
         }
 
         // 2. Spout2 legacy compatibility texture (keyed mutex + 32-bit shareHandle).
@@ -637,40 +767,17 @@ impl LaminarSender {
         sample_rate: u32,
         timestamp_ns: u64,
     ) -> Result<(), String> {
-        if self.control_view.is_none() {
-            return Err(
-                "audio broadcast requires Laminar Native mode (Dual or LaminarOnly)".to_string(),
-            );
-        }
-        if sample_rate == 0 || channels == 0 || channels > 8 {
-            return Err("invalid audio sample rate or channel count".to_string());
-        }
-        let need_ring = match self.audio_ring {
-            Some(ref r) => !r.matches(sample_rate, channels),
-            None => true,
-        };
-        if need_ring {
-            let name = audio_map_name(&self.id_hex, self.generation);
-            let writer = AudioRingWriter::create(&name, sample_rate, channels)
-                .ok_or_else(|| "failed to create Laminar audio ring".to_string())?;
-            self.audio_ring = Some(writer);
-            if let Some(ref view) = self.control_view {
-                unsafe {
-                    let cb = view.ptr as *mut LaminarControlBlock;
-                    (&*(std::ptr::addr_of!((*cb).has_audio) as *const AtomicU32))
-                        .store(1, Ordering::Release);
-                }
-            }
-        }
-        if let Some(ref mut writer) = self.audio_ring {
-            writer.push(interleaved_f32, timestamp_ns);
-        }
-        Ok(())
+        self.audio_handle
+            .submit_audio(interleaved_f32, channels, sample_rate, timestamp_ns)
     }
 }
 
 impl Drop for LaminarSender {
     fn drop(&mut self) {
+        self.shared_generation.store(0, Ordering::Release);
+        if let Ok(mut guard) = self.audio_handle.inner.lock() {
+            *guard = None;
+        }
         if let Some(ref view) = self.control_view {
             unsafe {
                 let cb = view.ptr as *mut LaminarControlBlock;
@@ -681,6 +788,5 @@ impl Drop for LaminarSender {
         }
         self.spout2 = None;
         self.laminar_ring = None;
-        self.audio_ring = None;
     }
 }

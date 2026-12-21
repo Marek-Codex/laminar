@@ -6,4 +6,4 @@ pub mod sender;
 
 pub use device::{create_headless_d3d11_device, device_adapter_luid};
 pub use receiver::{FrameMetadata, LaminarReceiver, PollStatus, SenderSelector};
-pub use sender::LaminarSender;
+pub use sender::{LaminarAudioSender, LaminarSender};
