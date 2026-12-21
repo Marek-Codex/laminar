@@ -96,8 +96,24 @@ void ProgramOutputDialog::build_ui()
     mode_combo_->addItem("Spout2 Legacy Only", 2);
     PlexusUi::configure_combo(mode_combo_, 280);
 
+    audio_track_combo_ = new QComboBox(out_card);
+    audio_track_combo_->addItem("Disabled (Video Only)", 0);
+    audio_track_combo_->addItem("Track 1 (Main Mix — Recommended)", 1);
+    audio_track_combo_->addItem("Track 2", 2);
+    audio_track_combo_->addItem("Track 3", 3);
+    audio_track_combo_->addItem("Track 4", 4);
+    audio_track_combo_->addItem("Track 5", 5);
+    audio_track_combo_->addItem("Track 6", 6);
+    PlexusUi::configure_combo(audio_track_combo_, 280);
+
+    connect(mode_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        const bool is_spout_only = mode_combo_->currentData().toInt() == 2;
+        audio_track_combo_->setEnabled(!is_spout_only);
+    });
+
     form->addRow("Sender name:", name_edit_);
     form->addRow("Protocol:", mode_combo_);
+    form->addRow("Audio track:", audio_track_combo_);
     ol->addLayout(form);
 
     enable_chk_ = new QCheckBox("Enable Program Output now", out_card);
@@ -182,12 +198,25 @@ void ProgramOutputDialog::build_ui()
     root->addLayout(footer);
 }
 
+void ProgramOutputDialog::reload_from_backend()
+{
+    const QJsonObject state = fetch_state_json();
+    populate_controls_from_state(state);
+    update_live_widgets(state);
+}
+
 void ProgramOutputDialog::populate_controls_from_state(const QJsonObject &state)
 {
     name_edit_->setText(state["sender_name"].toString("OBS Program"));
     const int mode = qBound(0, state["broadcast_mode"].toInt(0), 2);
     const int idx = mode_combo_->findData(mode);
     mode_combo_->setCurrentIndex(idx >= 0 ? idx : 0);
+
+    const int track = qBound(0, state["audio_track"].toInt(1), 6);
+    const int tidx = audio_track_combo_->findData(track);
+    audio_track_combo_->setCurrentIndex(tidx >= 0 ? tidx : 1);
+    audio_track_combo_->setEnabled(mode != 2);
+
     enable_chk_->setChecked(state["enabled"].toBool(false));
     autostart_chk_->setChecked(state["auto_start"].toBool(false));
 }
@@ -200,18 +229,22 @@ void ProgramOutputDialog::update_live_widgets(const QJsonObject &state)
     const int h = state["height"].toInt(0);
     const qint64 frames = static_cast<qint64>(state["frame_count"].toDouble(0));
     const int mode = qBound(0, state["broadcast_mode"].toInt(0), 2);
+    const int track = qBound(0, state["audio_track"].toInt(1), 6);
 
     const char *mode_label = (mode == 1) ? "Laminar Native" : (mode == 2 ? "Spout2 Legacy" : "Laminar + Spout2 Dual");
+    const QString audio_label = (mode == 2 || track == 0)
+                                    ? QString("Video only")
+                                    : QString("Track %1 audio").arg(track);
 
     header_card_->setStyleSheet(PlexusUi::accentStripeCardStyle("lamHeaderCard", is_live ? t.ok : t.accent));
     if (is_live) {
         status_pill_->setText(w > 0 && h > 0 ? QString("LIVE · %1×%2").arg(w).arg(h) : QString("LIVE"));
         status_pill_->setStyleSheet(PlexusUi::pillStyle(t.ok));
-        subtitle_label_->setText(QString("%1 · %2 frames sent").arg(mode_label).arg(frames));
+        subtitle_label_->setText(QString("%1 · %2 · %3 frames sent").arg(mode_label, audio_label).arg(frames));
     } else {
         status_pill_->setText("IDLE");
         status_pill_->setStyleSheet(PlexusUi::pillStyle(t.muted));
-        subtitle_label_->setText(QString("Mode: %1 · Program output is paused.").arg(mode_label));
+        subtitle_label_->setText(QString("Mode: %1 · %2 · Program output is paused.").arg(mode_label, audio_label));
     }
 
     streams_list_->clear();
@@ -263,6 +296,7 @@ void ProgramOutputDialog::apply_clicked()
     const QString name = name_edit_->text().trimmed();
     cfg["sender_name"] = name.isEmpty() ? QString("OBS Program") : name;
     cfg["broadcast_mode"] = mode_combo_->currentData().toInt();
+    cfg["audio_track"] = audio_track_combo_->currentData().toInt();
     cfg["enabled"] = enable_chk_->isChecked();
     cfg["auto_start"] = autostart_chk_->isChecked();
 

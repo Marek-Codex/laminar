@@ -44,12 +44,17 @@ fn fallback_locale_str(key: &str) -> Option<*const c_char> {
         "DisconnectClear" => Some(c"Clear to Transparent".as_ptr()),
         "DisconnectFreeze" => Some(c"Freeze Last Frame".as_ptr()),
         "EnableAudio" => Some(c"Receive Synced Audio (Laminar Native)".as_ptr()),
+        "BackupSender" => Some(c"Backup Sender (Auto-Failover)".as_ptr()),
+        "BackupNone" => Some(c"None (Disabled)".as_ptr()),
         "EnableOutput" => Some(c"Enable Output".as_ptr()),
+        "IncludeAudio" => Some(c"Include Source Audio (Laminar Native)".as_ptr()),
         "FilterSenderName" => Some(c"Sender Name".as_ptr()),
         "BroadcastMode" => Some(c"Protocol".as_ptr()),
         "BroadcastDual" => Some(c"Laminar + Spout2 (Dual — Recommended)".as_ptr()),
         "BroadcastLaminarOnly" => Some(c"Laminar Native Only".as_ptr()),
         "BroadcastSpout2Only" => Some(c"Spout2 Legacy Only".as_ptr()),
+        "HotkeyStartProgram" => Some(c"Start Laminar Program Output".as_ptr()),
+        "HotkeyStopProgram" => Some(c"Stop Laminar Program Output".as_ptr()),
         _ => None,
     }
 }
@@ -109,7 +114,7 @@ pub unsafe extern "C" fn obs_laminar_rust_init(
     program_out::init(cfg_path);
     api.log_str(
         LOG_INFO,
-        "[obs-laminar] Loaded Laminar v1.0.0 (Laminar Capture, Laminar Video Output, Tools -> Laminar Program Output)",
+        "[obs-laminar] Loaded Laminar v1.1.0 (Laminar Capture, Laminar Video Output, Tools -> Laminar Program Output)",
     );
     true
 }
@@ -127,6 +132,16 @@ pub extern "C" fn obs_laminar_rust_on_exit() {
 #[no_mangle]
 pub extern "C" fn obs_laminar_rust_shutdown() {
     program_out::shutdown();
+}
+
+#[no_mangle]
+pub extern "C" fn obs_laminar_program_is_enabled() -> bool {
+    program_out::is_enabled()
+}
+
+#[no_mangle]
+pub extern "C" fn obs_laminar_program_set_enabled(enabled: bool) -> bool {
+    program_out::set_enabled(enabled)
 }
 
 #[no_mangle]

@@ -17,6 +17,8 @@ void obs_laminar_rust_on_finished_loading(void);
 void obs_laminar_rust_on_exit(void);
 void obs_laminar_rust_shutdown(void);
 
+bool obs_laminar_program_is_enabled(void);
+bool obs_laminar_program_set_enabled(bool enabled);
 char *obs_laminar_program_get_state_json(void);
 bool obs_laminar_program_apply_config_json(const char *json_utf8);
 uint32_t obs_laminar_clean_orphans(void);

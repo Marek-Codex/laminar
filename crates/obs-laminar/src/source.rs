@@ -2,12 +2,12 @@
 //! fence + metadata + synced audio) AND legacy Spout2 senders seamlessly.
 
 use crate::obs_ffi::{
-    dxgi_to_gs_format, read_cstr, GsTexture, ObsApi, ObsData, ObsProperties, ObsProperty,
-    ObsSource, ObsSourceAudio, ObsSourceInfo, AUDIO_FORMAT_FLOAT, GS_CS_709_SCRGB, GS_CS_SRGB,
-    GS_CS_SRGB_16F, LOG_WARNING, OBS_COMBO_FORMAT_INT, OBS_COMBO_FORMAT_STRING,
-    OBS_COMBO_TYPE_LIST, OBS_EFFECT_DEFAULT, OBS_EFFECT_OPAQUE, OBS_EFFECT_PREMULTIPLIED_ALPHA,
-    OBS_SOURCE_AUDIO, OBS_SOURCE_CUSTOM_DRAW, OBS_SOURCE_SRGB, OBS_SOURCE_TYPE_INPUT,
-    OBS_SOURCE_VIDEO, SPEAKERS_MONO, SPEAKERS_STEREO,
+    channels_to_obs_speakers, dxgi_to_gs_format, read_cstr, GsTexture, ObsApi, ObsData,
+    ObsProperties, ObsProperty, ObsSource, ObsSourceAudio, ObsSourceInfo, AUDIO_FORMAT_FLOAT,
+    GS_CS_709_SCRGB, GS_CS_SRGB, GS_CS_SRGB_16F, LOG_WARNING, OBS_COMBO_FORMAT_INT,
+    OBS_COMBO_FORMAT_STRING, OBS_COMBO_TYPE_LIST, OBS_EFFECT_DEFAULT, OBS_EFFECT_OPAQUE,
+    OBS_EFFECT_PREMULTIPLIED_ALPHA, OBS_SOURCE_AUDIO, OBS_SOURCE_CUSTOM_DRAW, OBS_SOURCE_SRGB,
+    OBS_SOURCE_TYPE_INPUT, OBS_SOURCE_VIDEO,
 };
 use crate::obs_module_text;
 use laminar_d3d11::{LaminarReceiver, PollStatus, SenderSelector};
@@ -17,6 +17,7 @@ use windows::core::Interface;
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 
 const SENDER_ACTIVE_SPOUT2: &str = "__laminar_active_spout2__";
+const PRIMARY_PROBE_INTERVAL: u32 = 30;
 
 const ALPHA_AUTO: i64 = 0;
 const ALPHA_PREMULT: i64 = 1;
@@ -34,6 +35,9 @@ const DISCONNECT_FREEZE: i64 = 1;
 struct LaminarSource {
     source: *mut ObsSource,
     sender_name: String,
+    backup_sender: String,
+    using_backup: bool,
+    primary_probe_counter: u32,
     alpha_override: i64,
     show_advanced: bool,
     cs_override: i64,
@@ -56,6 +60,9 @@ impl LaminarSource {
         Self {
             source,
             sender_name: String::new(),
+            backup_sender: String::new(),
+            using_backup: false,
+            primary_probe_counter: 0,
             alpha_override: ALPHA_AUTO,
             show_advanced: false,
             cs_override: CS_AUTO,
@@ -160,6 +167,7 @@ unsafe extern "C" fn source_name(_: *mut c_void) -> *const c_char {
 unsafe extern "C" fn source_defaults(settings: *mut ObsData) {
     let Some(api) = ObsApi::get() else { return };
     (api.obs_data_set_default_string)(settings, c"sender_name".as_ptr(), c"".as_ptr());
+    (api.obs_data_set_default_string)(settings, c"backup_sender".as_ptr(), c"".as_ptr());
     (api.obs_data_set_default_int)(settings, c"alpha_mode".as_ptr(), ALPHA_AUTO);
     (api.obs_data_set_default_bool)(settings, c"show_advanced".as_ptr(), false);
     (api.obs_data_set_default_int)(settings, c"color_space".as_ptr(), CS_AUTO);
@@ -198,9 +206,25 @@ unsafe extern "C" fn source_update(data: *mut c_void, settings: *mut ObsData) {
     let new_name = read_cstr((api.obs_data_get_string)(settings, c"sender_name".as_ptr()));
     if new_name != src.sender_name {
         src.sender_name = new_name;
+        src.using_backup = false;
+        src.primary_probe_counter = 0;
         src.has_frame = false;
         if let Some(ref mut recv) = src.receiver {
             recv.disconnect();
+        }
+    }
+    let new_backup = read_cstr((api.obs_data_get_string)(
+        settings,
+        c"backup_sender".as_ptr(),
+    ));
+    if new_backup != src.backup_sender {
+        src.backup_sender = new_backup;
+        if src.using_backup {
+            src.using_backup = false;
+            src.primary_probe_counter = 0;
+            if let Some(ref mut recv) = src.receiver {
+                recv.disconnect();
+            }
         }
     }
     src.alpha_override = (api.obs_data_get_int)(settings, c"alpha_mode".as_ptr());
@@ -250,15 +274,11 @@ unsafe extern "C" fn source_tick(data: *mut c_void, _seconds: f32) {
         return;
     };
     if let Some(meta) = recv.poll_audio(&mut src.audio_scratch, 4096) {
-        if meta.channels == 1 || meta.channels == 2 {
+        if let Some(speakers) = channels_to_obs_speakers(meta.channels) {
             let mut audio = ObsSourceAudio {
                 data: [std::ptr::null(); 8],
                 frames: meta.frames as u32,
-                speakers: if meta.channels == 1 {
-                    SPEAKERS_MONO
-                } else {
-                    SPEAKERS_STEREO
-                },
+                speakers,
                 format: AUDIO_FORMAT_FLOAT,
                 samples_per_sec: meta.sample_rate,
                 timestamp: {
@@ -287,12 +307,59 @@ unsafe extern "C" fn source_render(data: *mut c_void, _effect: *mut crate::obs_f
         return;
     }
 
-    let selector = src.selector();
-    let poll = src
-        .receiver
-        .as_mut()
-        .map(|r| r.poll_frame(&selector))
-        .unwrap_or(PollStatus::Disconnected);
+    let primary = src.selector();
+    let can_failover = !src.backup_sender.is_empty() && src.backup_sender != src.sender_name;
+    let mut poll = if src.using_backup && can_failover {
+        src.primary_probe_counter = src.primary_probe_counter.wrapping_add(1);
+        let mut switched_back = false;
+        if src.primary_probe_counter >= PRIMARY_PROBE_INTERVAL {
+            src.primary_probe_counter = 0;
+            let streams = discover_streams();
+            let primary_online = match &primary {
+                SenderSelector::Pinned(n) => streams.iter().any(|s| s.name == *n),
+                SenderSelector::ActiveSpout2 => !streams.is_empty(),
+                SenderSelector::FirstAvailable => {
+                    streams.iter().any(|s| s.name != src.backup_sender)
+                }
+            };
+            if primary_online {
+                src.using_backup = false;
+                if let Some(ref mut r) = src.receiver {
+                    r.disconnect();
+                }
+                switched_back = true;
+            }
+        }
+        let active_sel = if switched_back {
+            primary.clone()
+        } else {
+            SenderSelector::Pinned(src.backup_sender.clone())
+        };
+        src.receiver
+            .as_mut()
+            .map(|r| r.poll_frame(&active_sel))
+            .unwrap_or(PollStatus::Disconnected)
+    } else {
+        src.using_backup = false;
+        src.receiver
+            .as_mut()
+            .map(|r| r.poll_frame(&primary))
+            .unwrap_or(PollStatus::Disconnected)
+    };
+
+    if matches!(poll, PollStatus::Disconnected) && !src.using_backup && can_failover {
+        if let Some(ref mut r) = src.receiver {
+            r.disconnect();
+        }
+        src.using_backup = true;
+        src.primary_probe_counter = 0;
+        let backup_sel = SenderSelector::Pinned(src.backup_sender.clone());
+        poll = src
+            .receiver
+            .as_mut()
+            .map(|r| r.poll_frame(&backup_sel))
+            .unwrap_or(PollStatus::Disconnected);
+    }
 
     match poll {
         PollStatus::Disconnected => {
@@ -392,6 +459,34 @@ unsafe fn populate_sender_dropdown(api: &ObsApi, list: *mut ObsProperty, current
     }
 }
 
+unsafe fn populate_backup_dropdown(api: &ObsApi, list: *mut ObsProperty, current: &str) {
+    (api.obs_property_list_clear)(list);
+    (api.obs_property_list_add_string)(list, obs_module_text(c"BackupNone".as_ptr()), c"".as_ptr());
+
+    let streams = discover_streams();
+    let mut found_current = current.is_empty();
+    for s in streams {
+        if s.name == current {
+            found_current = true;
+        }
+        let badge = match (s.protocol, s.has_audio) {
+            (ProtocolKind::LaminarV1, true) => "Laminar · Audio",
+            (ProtocolKind::LaminarV1, false) => "Laminar",
+            (ProtocolKind::Spout2, _) => "Spout2",
+        };
+        let label = format!("{} [{badge} · {}×{}]", s.name, s.width, s.height);
+        if let (Ok(cl), Ok(cn)) = (CString::new(label), CString::new(s.name)) {
+            (api.obs_property_list_add_string)(list, cl.as_ptr(), cn.as_ptr());
+        }
+    }
+    if !found_current {
+        let label = format!("[Offline] {current}");
+        if let (Ok(cl), Ok(cn)) = (CString::new(label), CString::new(current)) {
+            (api.obs_property_list_add_string)(list, cl.as_ptr(), cn.as_ptr());
+        }
+    }
+}
+
 unsafe extern "C" fn refresh_clicked(
     props: *mut ObsProperties,
     _prop: *mut ObsProperty,
@@ -400,16 +495,19 @@ unsafe extern "C" fn refresh_clicked(
     let Some(api) = ObsApi::get() else {
         return false;
     };
-    let list = (api.obs_properties_get)(props, c"sender_name".as_ptr());
-    if list.is_null() {
-        return false;
-    }
-    let current = data
+    let (current, current_backup) = data
         .cast::<LaminarSource>()
         .as_ref()
-        .map(|s| s.sender_name.as_str())
-        .unwrap_or("");
-    populate_sender_dropdown(api, list, current);
+        .map(|s| (s.sender_name.as_str(), s.backup_sender.as_str()))
+        .unwrap_or(("", ""));
+    let list = (api.obs_properties_get)(props, c"sender_name".as_ptr());
+    if !list.is_null() {
+        populate_sender_dropdown(api, list, current);
+    }
+    let backup = (api.obs_properties_get)(props, c"backup_sender".as_ptr());
+    if !backup.is_null() {
+        populate_backup_dropdown(api, backup, current_backup);
+    }
     true
 }
 
@@ -426,6 +524,7 @@ unsafe extern "C" fn advanced_toggled(
     };
     let show = (api.obs_data_get_bool)(settings, c"show_advanced".as_ptr());
     for key in [
+        c"backup_sender".as_ptr(),
         c"color_space".as_ptr(),
         c"disconnect_behavior".as_ptr(),
         c"enable_audio".as_ptr(),
@@ -451,11 +550,17 @@ unsafe extern "C" fn source_properties(data: *mut c_void) -> *mut ObsProperties 
         OBS_COMBO_TYPE_LIST,
         OBS_COMBO_FORMAT_STRING,
     );
-    let (current, show_adv) = data
+    let (current, current_backup, show_adv) = data
         .cast::<LaminarSource>()
         .as_ref()
-        .map(|s| (s.sender_name.as_str(), s.show_advanced))
-        .unwrap_or(("", false));
+        .map(|s| {
+            (
+                s.sender_name.as_str(),
+                s.backup_sender.as_str(),
+                s.show_advanced,
+            )
+        })
+        .unwrap_or(("", "", false));
     populate_sender_dropdown(api, list, current);
 
     (api.obs_properties_add_button2)(
@@ -499,6 +604,15 @@ unsafe extern "C" fn source_properties(data: *mut c_void) -> *mut ObsProperties 
         set_mod(adv, advanced_toggled);
     }
 
+    let backup = (api.obs_properties_add_list)(
+        props,
+        c"backup_sender".as_ptr(),
+        obs_module_text(c"BackupSender".as_ptr()),
+        OBS_COMBO_TYPE_LIST,
+        OBS_COMBO_FORMAT_STRING,
+    );
+    populate_backup_dropdown(api, backup, current_backup);
+
     let cs = (api.obs_properties_add_list)(
         props,
         c"color_space".as_ptr(),
@@ -536,6 +650,7 @@ unsafe extern "C" fn source_properties(data: *mut c_void) -> *mut ObsProperties 
     );
 
     if let Some(set_vis) = api.obs_property_set_visible {
+        set_vis(backup, show_adv);
         set_vis(cs, show_adv);
         set_vis(dc, show_adv);
         set_vis(aud, show_adv);

@@ -15,6 +15,7 @@ class ProgramOutputDialog : public QDialog {
 
 public:
     explicit ProgramOutputDialog(QWidget *parent = nullptr);
+    void reload_from_backend();
 
 private slots:
     void refresh_live_status();
@@ -33,6 +34,7 @@ private:
 
     QLineEdit *name_edit_ = nullptr;
     QComboBox *mode_combo_ = nullptr;
+    QComboBox *audio_track_combo_ = nullptr;
     QCheckBox *enable_chk_ = nullptr;
     QCheckBox *autostart_chk_ = nullptr;
 

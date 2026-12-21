@@ -41,8 +41,28 @@ pub const OBS_EFFECT_OPAQUE: i32 = 2;
 pub const OBS_EFFECT_PREMULTIPLIED_ALPHA: i32 = 7;
 
 pub const AUDIO_FORMAT_FLOAT: i32 = 4;
+pub const SPEAKERS_UNKNOWN: i32 = 0;
 pub const SPEAKERS_MONO: i32 = 1;
 pub const SPEAKERS_STEREO: i32 = 2;
+pub const SPEAKERS_2POINT1: i32 = 3;
+pub const SPEAKERS_4POINT0: i32 = 4;
+pub const SPEAKERS_4POINT1: i32 = 5;
+pub const SPEAKERS_5POINT1: i32 = 6;
+pub const SPEAKERS_7POINT1: i32 = 8;
+
+/// Maps Laminar channel count (`1..=8`) to OBS `speaker_layout` enum values.
+pub const fn channels_to_obs_speakers(channels: u32) -> Option<i32> {
+    match channels {
+        1 => Some(SPEAKERS_MONO),
+        2 => Some(SPEAKERS_STEREO),
+        3 => Some(SPEAKERS_2POINT1),
+        4 => Some(SPEAKERS_4POINT0),
+        5 => Some(SPEAKERS_4POINT1),
+        6 => Some(SPEAKERS_5POINT1),
+        8 => Some(SPEAKERS_7POINT1),
+        _ => None,
+    }
+}
 
 pub const LOG_ERROR: c_int = 100;
 pub const LOG_WARNING: c_int = 200;
@@ -83,6 +103,25 @@ pub struct GsEffect {
 #[repr(C)]
 pub struct GsEParam {
     _private: [u8; 0],
+}
+#[repr(C)]
+pub struct AudioOutput {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
+pub struct ObsAudioData {
+    pub data: [*const u8; MAX_AV_PLANES],
+    pub frames: u32,
+    pub timestamp: u64,
+}
+
+#[repr(C)]
+pub struct AudioConvertInfo {
+    pub samples_per_sec: u32,
+    pub format: i32,
+    pub speakers: i32,
+    pub allow_clipping: bool,
 }
 
 #[repr(C)]
@@ -256,6 +295,14 @@ pub type ObsPropertyModifiedFn = unsafe extern "C" fn(
 ) -> bool;
 
 pub type ObsMainRenderCb = unsafe extern "C" fn(param: *mut c_void, cx: u32, cy: u32);
+pub type ObsRawAudioCb =
+    unsafe extern "C" fn(param: *mut c_void, mix_idx: usize, data: *mut ObsAudioData);
+pub type ObsSourceAudioCaptureCb = unsafe extern "C" fn(
+    param: *mut c_void,
+    source: *mut ObsSource,
+    audio_data: *const ObsAudioData,
+    muted: bool,
+);
 
 pub struct ObsApi {
     pub obs_register_source_s: unsafe extern "C" fn(info: *const ObsSourceInfo, size: usize),
@@ -276,6 +323,36 @@ pub struct ObsApi {
     pub obs_source_video_render: unsafe extern "C" fn(source: *mut ObsSource),
     pub obs_source_output_audio:
         unsafe extern "C" fn(source: *mut ObsSource, audio: *const ObsSourceAudio),
+    pub obs_source_get_ref: Option<unsafe extern "C" fn(source: *mut ObsSource) -> *mut ObsSource>,
+    pub obs_source_release: Option<unsafe extern "C" fn(source: *mut ObsSource)>,
+    pub obs_get_audio: Option<unsafe extern "C" fn() -> *mut AudioOutput>,
+    pub audio_output_get_sample_rate:
+        Option<unsafe extern "C" fn(audio: *const AudioOutput) -> u32>,
+    pub audio_output_get_channels: Option<unsafe extern "C" fn(audio: *const AudioOutput) -> usize>,
+    pub obs_add_raw_audio_callback: Option<
+        unsafe extern "C" fn(
+            mix_idx: usize,
+            conversion: *const AudioConvertInfo,
+            callback: ObsRawAudioCb,
+            param: *mut c_void,
+        ),
+    >,
+    pub obs_remove_raw_audio_callback:
+        Option<unsafe extern "C" fn(mix_idx: usize, callback: ObsRawAudioCb, param: *mut c_void)>,
+    pub obs_source_add_audio_capture_callback: Option<
+        unsafe extern "C" fn(
+            source: *mut ObsSource,
+            callback: ObsSourceAudioCaptureCb,
+            param: *mut c_void,
+        ),
+    >,
+    pub obs_source_remove_audio_capture_callback: Option<
+        unsafe extern "C" fn(
+            source: *mut ObsSource,
+            callback: ObsSourceAudioCaptureCb,
+            param: *mut c_void,
+        ),
+    >,
     pub os_gettime_ns: unsafe extern "C" fn() -> u64,
 
     pub obs_data_set_default_int:
@@ -420,6 +497,21 @@ impl ObsApi {
             obs_source_get_base_height: load_opt_sym(obs, c"obs_source_get_base_height"),
             obs_source_video_render: load_sym(obs, c"obs_source_video_render")?,
             obs_source_output_audio: load_sym(obs, c"obs_source_output_audio")?,
+            obs_source_get_ref: load_opt_sym(obs, c"obs_source_get_ref"),
+            obs_source_release: load_opt_sym(obs, c"obs_source_release"),
+            obs_get_audio: load_opt_sym(obs, c"obs_get_audio"),
+            audio_output_get_sample_rate: load_opt_sym(obs, c"audio_output_get_sample_rate"),
+            audio_output_get_channels: load_opt_sym(obs, c"audio_output_get_channels"),
+            obs_add_raw_audio_callback: load_opt_sym(obs, c"obs_add_raw_audio_callback"),
+            obs_remove_raw_audio_callback: load_opt_sym(obs, c"obs_remove_raw_audio_callback"),
+            obs_source_add_audio_capture_callback: load_opt_sym(
+                obs,
+                c"obs_source_add_audio_capture_callback",
+            ),
+            obs_source_remove_audio_capture_callback: load_opt_sym(
+                obs,
+                c"obs_source_remove_audio_capture_callback",
+            ),
             os_gettime_ns: load_sym(obs, c"os_gettime_ns")?,
             obs_data_set_default_int: load_sym(obs, c"obs_data_set_default_int")?,
             obs_data_set_default_string: load_sym(obs, c"obs_data_set_default_string")?,
