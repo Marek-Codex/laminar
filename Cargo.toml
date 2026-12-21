@@ -4,12 +4,13 @@ members = [
     "crates/laminar-d3d11",
     "crates/laminar-ffi",
     "crates/laminar-cli",
+    "crates/laminar-monitor",
     "crates/obs-laminar",
 ]
 resolver = "2"
 
 [workspace.package]
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 authors = ["MarekCodex (Plexus Forge)"]
 license = "MIT"

@@ -4,6 +4,19 @@ All notable changes to **Laminar** are documented in this file.
 
 The wire protocol (`Laminar Native v1`) remains backwards-compatible across all `1.x` releases; see [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
+## [1.2.0] — 2026-12-21
+
+### Added
+- **Laminar Monitor (`laminar-monitor.exe`):** Standalone zero-dependency pure-Rust Win32 + Direct3D 11 (`IDXGISwapChain1`) GPU & synced-audio inspector matching the Plexus Forge smoky-dark `#3CA0FF` aesthetic (`0` Qt6 / `0` Spout DLL dependencies):
+  - Auto-discovering live sender sidebar with `LAMINAR`, `DUAL`, and `SPOUT2` protocol badges and audio indicator.
+  - Zero-copy D3D11 SwapChain preview with aspect-preserving letterboxing, toggleable **checkerboard transparency backdrop**, and automatic **HDR16F / PQ / scRGB tone-mapping**.
+  - Real-time stream & GPU telemetry (resolution, format, alpha, color space, FPS, avg/P99 `ms`, frame counter, GPU adapter name, 60-sample frame-time sparkline, `Zero-Copy NT` / `Cross-GPU Mirror` / `Spout2 Legacy` badge).
+  - Live `Mono`–`7.1` synced PCM audio meters with smoothed RMS, peak-hold ticks, and dBFS readouts.
+  - Built-in toggleable animated Premultiplied-alpha + 440 Hz stereo audio loopback test card (`Space`), **Force Cross-GPU** toggle, **Clean Orphans**, and `F5`/`C` shortcuts.
+- **Shared GPU adapter helper:** Extracted `device_adapter_name()` into `laminar-d3d11` and reused it in both `laminar-cli` and `laminar-monitor`.
+- **Packaging & Installer:** Added `laminar-monitor-1.2.0-windows-x64.zip`, bundled `laminar-monitor.exe` into the SDK ZIP and Inno Setup 6 installer (with Start Menu shortcut under *Plexus Forge*), and included it in PE import auditing and CI.
+- **Unit tests:** Added `laminar_monitor::telemetry` tests covering frame-time FPS/avg/P99 tracking, 7.1 audio meter ballistics/decay, and aspect-fit letterboxing/pillarboxing.
+
 ## [1.1.0] — 2026-12-21
 
 ### Added

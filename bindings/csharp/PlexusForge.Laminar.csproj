@@ -7,7 +7,7 @@
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
 
     <PackageId>PlexusForge.Laminar</PackageId>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <Authors>MarekCodex (Plexus Forge)</Authors>
     <Description>Zero-copy Windows GPU video and synced PCM audio IPC bindings for Laminar (with built-in Spout2 compatibility).</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

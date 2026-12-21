@@ -52,7 +52,7 @@ fn selector_from_c(mode: u32, pinned_name: String) -> SenderSelector {
 
 #[no_mangle]
 pub extern "C" fn laminar_version() -> *const c_char {
-    c"1.1.0".as_ptr()
+    c"1.2.0".as_ptr()
 }
 
 #[no_mangle]

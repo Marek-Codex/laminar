@@ -44,9 +44,9 @@ A zero-copy Windows GPU video and lock-free synced PCM audio IPC framework, mult
 
 ### Installation
 
-1. **Windows Installer (Recommended):** Download **`obs-laminar-1.1.0-windows-x64-installer.exe`** from [Releases](https://github.com/Marek-Codex/laminar/releases), close OBS Studio, and run it.
-   - Detects running OBS, handles upgrades/repairs cleanly, and registers in Windows **Installed Apps**.
-2. **Portable ZIP:** Download **`obs-laminar-1.1.0-windows-x64.zip`**, close OBS, and extract `obs-laminar` into `C:\ProgramData\obs-studio\plugins\`.
+1. **Windows Installer (Recommended):** Download **`obs-laminar-1.2.0-windows-x64-installer.exe`** from [Releases](https://github.com/Marek-Codex/laminar/releases), close OBS Studio, and run it.
+   - Installs both the OBS Studio 33+ plugin and **Laminar Monitor** (with a Start Menu shortcut under *Plexus Forge*), detects running OBS, and registers cleanly in Windows **Installed Apps**.
+2. **Portable ZIPs:** Close OBS and extract **`obs-laminar-1.2.0-windows-x64.zip`** into `C:\ProgramData\obs-studio\plugins\`, or grab standalone **`laminar-monitor-1.2.0-windows-x64.zip`**.
 
 ### What You Get Inside OBS
 
@@ -57,6 +57,18 @@ A zero-copy Windows GPU video and lock-free synced PCM audio IPC framework, mult
   - **`Show Advanced Options`** *(collapsed by default)* — exposes *Backup Sender* (auto-failover with automatic primary recovery), *Color Space*, *When Sender Disconnects*, and *Receive Synced Audio* (Mono through **7.1**, stays active automatically while collapsed)
 - **Source Effect Filters → `Laminar Video Output`** — Share any single source or scene zero-copy in Dual, Laminar-only, or Spout2-only mode, with an **Include Audio** toggle (on by default).
 - **Tools → `Laminar Program Output...`** — Clean Plexus Forge Qt6 settings window with live `LIVE · W×H` status pill, selectable **Audio Track (Track 1–6 or Video Only)**, **Settings → Hotkeys** start/stop pair, frame counter, active stream inspector, and one-click **Clean Orphans**.
+
+---
+
+## Laminar Monitor (Standalone GPU & Audio Inspector)
+
+Inspect any live **Laminar v1**, **Dual**, or legacy **Spout2** feed without opening OBS. Built in pure Rust with native **Win32 + Direct3D 11** (`0` Qt6 / `0` Spout DLL dependencies):
+
+- **Live sender sidebar** with protocol badges (`LAMINAR`, `DUAL`, `SPOUT2`), resolution/format, and audio indicator.
+- **Zero-copy D3D11 SwapChain viewport** with aspect-preserving letterboxing, toggleable **checkerboard alpha backdrop**, and automatic **Reinhard HDR16F / PQ / scRGB tone-mapping**.
+- **Real-time telemetry & sparkline:** FPS, average/P99 frame interval `ms`, frame counter, `Zero-Copy NT` vs `Cross-GPU Mirror` vs `Spout2 Legacy` badge, and DXGI GPU adapter name.
+- **Live `Mono`–`7.1` synced audio meters** with peak-hold bars and dBFS readouts.
+- **Built-in loopback test card (`Space`)** + **Force Cross-GPU toggle** + **Clean Orphans** + `F5` refresh + `C` alpha grid toggle.
 
 ---
 
@@ -78,7 +90,7 @@ Measured locally with `.\laminar-cli.exe bench --frames 500` on **NVIDIA GeForce
 
 ## For Developers (Multi-Language SDK)
 
-Download **`laminar-sdk-1.1.0-windows-x64.zip`** from [Releases](https://github.com/Marek-Codex/laminar/releases). It includes `laminar.dll`, `laminar.dll.lib`, `laminar-cli.exe`, C99 & C++17 headers, a relocatable CMake config, C#/.NET/Unity & Python bindings, runnable examples, and the frozen wire protocol spec.
+Download **`laminar-sdk-1.2.0-windows-x64.zip`** from [Releases](https://github.com/Marek-Codex/laminar/releases). It includes `laminar.dll`, `laminar.dll.lib`, `laminar-cli.exe`, `laminar-monitor.exe`, C99 & C++17 headers, a relocatable CMake config, C#/.NET/Unity & Python bindings, runnable examples, and the frozen wire protocol spec.
 
 - **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 - **Integration Guide:** [docs/INTEGRATION.md](docs/INTEGRATION.md)
@@ -145,7 +157,8 @@ laminar/
     laminar-proto/    # Wire protocol, 128-bit ID hashing, dead-PID GC, Spout2 IPC, audio ring
     laminar-d3d11/    # Zero-copy D3D11/DXGI engine + hardware GPU E2E tests
     laminar-ffi/      # C99 ABI runtime (laminar.dll)
-    laminar-cli/      # Diagnostics, orphan cleaner, and animated test-card sender
+    laminar-cli/      # Diagnostics, orphan cleaner, benchmarks, and animated test-card sender
+    laminar-monitor/  # Standalone zero-dependency Win32 + D3D11 GPU & audio inspector
     obs-laminar/      # Rust OBS Studio 33+ backend (staticlib linked into obs-laminar.dll)
   ui/                 # Plexus Forge Qt6 frontend (Program Output dialog)
   include/            # laminar.h, laminar.hpp, obs_laminar_bridge.h

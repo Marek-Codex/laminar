@@ -1,24 +1,28 @@
 $ErrorActionPreference = "Stop"
 
 $Root = Split-Path -Parent $PSScriptRoot
-$Version = "1.1.0"
+$Version = "1.2.0"
 $StageRoot = Join-Path $Root "dist\stage"
 $PluginStage = Join-Path $StageRoot "obs-laminar"
 $BinStage = Join-Path $PluginStage "bin\64bit"
 $LocaleStage = Join-Path $PluginStage "data\locale"
 $SdkStage = Join-Path $StageRoot "laminar-sdk"
+$MonitorStage = Join-Path $StageRoot "laminar-monitor"
 $SdkBin = Join-Path $SdkStage "bin"
 $SdkInclude = Join-Path $SdkStage "include"
 $SdkLib = Join-Path $SdkStage "lib"
 $DistDir = Join-Path $Root "dist"
 
-Write-Host "==> Building release artifacts (obs-laminar Qt6 plugin + laminar.dll + laminar-cli.exe)..."
+Write-Host "==> Building release artifacts (obs-laminar Qt6 plugin + laminar.dll + laminar-cli.exe + laminar-monitor.exe)..."
 & (Join-Path $Root "scripts\build.ps1") -SkipTests
 if ($LASTEXITCODE -ne 0) { throw "Release build failed" }
 
-Write-Host "==> Staging OBS plugin and SDK layouts..."
+Write-Host "==> Staging OBS plugin, Monitor, and SDK layouts..."
 if (Test-Path $StageRoot) { Remove-Item -Recurse -Force $StageRoot }
-New-Item -ItemType Directory -Force -Path $BinStage, $LocaleStage, $SdkBin, $SdkInclude | Out-Null
+if (Test-Path $DistDir) {
+    Get-ChildItem -Path $DistDir -File | Where-Object { $_.Extension -in ".zip", ".exe" -or $_.Name -eq "SHA256SUMS.txt" } | Remove-Item -Force
+}
+New-Item -ItemType Directory -Force -Path $BinStage, $LocaleStage, $MonitorStage, $SdkBin, $SdkInclude | Out-Null
 
 $ObsPluginDll = Join-Path $Root ".build\msvc\obs-laminar.dll"
 $ReleaseDir = Join-Path $Root "target\x86_64-pc-windows-msvc\release"
@@ -35,6 +39,9 @@ New-Item -ItemType Directory -Force -Path $SdkCmake, $SdkBindingsCs, $SdkBinding
 
 Copy-Item (Join-Path $ReleaseDir "laminar.dll") (Join-Path $SdkBin "laminar.dll") -Force
 Copy-Item (Join-Path $ReleaseDir "laminar-cli.exe") (Join-Path $SdkBin "laminar-cli.exe") -Force
+Copy-Item (Join-Path $ReleaseDir "laminar-monitor.exe") (Join-Path $SdkBin "laminar-monitor.exe") -Force
+Copy-Item (Join-Path $ReleaseDir "laminar-monitor.exe") (Join-Path $MonitorStage "laminar-monitor.exe") -Force
+Copy-Item (Join-Path $Root "LICENSE") (Join-Path $MonitorStage "LICENSE") -Force
 Copy-Item (Join-Path $Root "include\laminar.h") (Join-Path $SdkInclude "laminar.h") -Force
 Copy-Item (Join-Path $Root "include\laminar.hpp") (Join-Path $SdkInclude "laminar.hpp") -Force
 Copy-Item (Join-Path $Root "cmake\LaminarConfig.cmake") (Join-Path $SdkCmake "LaminarConfig.cmake") -Force
@@ -128,7 +135,7 @@ if ($Dumpbin) {
         "SpoutLibrary.dll",
         "Spout.dll"
     )
-    foreach ($binPath in @((Join-Path $SdkBin "laminar.dll"), (Join-Path $SdkBin "laminar-cli.exe"))) {
+    foreach ($binPath in @((Join-Path $SdkBin "laminar.dll"), (Join-Path $SdkBin "laminar-cli.exe"), (Join-Path $SdkBin "laminar-monitor.exe"))) {
         $Imports = & $Dumpbin /NOLOGO /DEPENDENTS $binPath
         $Leaf = Split-Path -Leaf $binPath
         foreach ($bad in $ForbiddenSdk) {
@@ -137,7 +144,7 @@ if ($Dumpbin) {
             }
         }
     }
-    Write-Host "    Verified 0 forbidden DLL imports across all 3 binaries."
+    Write-Host "    Verified 0 forbidden DLL imports across all 4 binaries."
 } else {
     Write-Warning "dumpbin.exe not found; skipping PE export/import audit."
 }
@@ -146,6 +153,11 @@ Write-Host "==> Creating portable OBS plugin zip..."
 $PluginZip = Join-Path $DistDir "obs-laminar-$Version-windows-x64.zip"
 if (Test-Path $PluginZip) { Remove-Item -Force $PluginZip }
 Compress-Archive -Path $PluginStage, (Join-Path $StageRoot "LICENSE") -DestinationPath $PluginZip -CompressionLevel Optimal
+
+Write-Host "==> Creating portable Laminar Monitor zip..."
+$MonitorZip = Join-Path $DistDir "laminar-monitor-$Version-windows-x64.zip"
+if (Test-Path $MonitorZip) { Remove-Item -Force $MonitorZip }
+Compress-Archive -Path $MonitorStage -DestinationPath $MonitorZip -CompressionLevel Optimal
 
 Write-Host "==> Creating Laminar SDK zip..."
 $SdkZip = Join-Path $DistDir "laminar-sdk-$Version-windows-x64.zip"
@@ -165,7 +177,7 @@ if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
 
 Write-Host "==> Writing SHA256SUMS.txt..."
 $InstallerPath = Join-Path $DistDir "obs-laminar-$Version-windows-x64-installer.exe"
-$Sums = @($PluginZip, $SdkZip, $InstallerPath) | ForEach-Object {
+$Sums = @($PluginZip, $MonitorZip, $SdkZip, $InstallerPath) | ForEach-Object {
     $h = (Get-FileHash -Algorithm SHA256 $_).Hash.ToLowerInvariant()
     "$h  $(Split-Path -Leaf $_)"
 }

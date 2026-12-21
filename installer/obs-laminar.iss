@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "1.1.0"
+  #define AppVersion "1.2.0"
 #endif
 #ifndef StageRoot
   #define StageRoot "..\dist\stage"
@@ -36,7 +36,11 @@ OutputBaseFilename=obs-laminar-{#AppVersion}-windows-x64-installer
 [Files]
 Source: "{#StageRoot}\obs-laminar\bin\64bit\obs-laminar.dll"; DestDir: "{commonappdata}\obs-studio\plugins\obs-laminar\bin\64bit"; Flags: ignoreversion
 Source: "{#StageRoot}\obs-laminar\data\locale\en-US.ini"; DestDir: "{commonappdata}\obs-studio\plugins\obs-laminar\data\locale"; Flags: ignoreversion
+Source: "{#StageRoot}\laminar-monitor\laminar-monitor.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageRoot}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{autoprograms}\Plexus Forge\Laminar Monitor"; Filename: "{app}\laminar-monitor.exe"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{commonappdata}\obs-studio\plugins\obs-laminar"

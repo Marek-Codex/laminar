@@ -27,8 +27,8 @@ if (-not $SkipTests) {
     if ($LASTEXITCODE -ne 0) { throw "cargo test failed" }
 }
 
-Write-Host "[build] Building Rust release targets (obs-laminar staticlib, laminar-ffi, laminar-cli)..."
-cmd /c "cd /d `"$RepoRoot`" && `"$vsDevCmd`" -arch=amd64 -host_arch=amd64 >nul && cargo build -p obs-laminar -p laminar-ffi -p laminar-cli --target x86_64-pc-windows-msvc --release"
+Write-Host "[build] Building Rust release targets (obs-laminar staticlib, laminar-ffi, laminar-cli, laminar-monitor)..."
+cmd /c "cd /d `"$RepoRoot`" && `"$vsDevCmd`" -arch=amd64 -host_arch=amd64 >nul && cargo build -p obs-laminar -p laminar-ffi -p laminar-cli -p laminar-monitor --target x86_64-pc-windows-msvc --release"
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
 $cmakeExe = Join-Path $vsPath "Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"

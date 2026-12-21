@@ -1,4 +1,4 @@
-# Relocatable CMake package config for the Laminar v1.1.0 SDK (Windows x64)
+# Relocatable CMake package config for the Laminar v1.2.0 SDK (Windows x64)
 # Usage:
 #   list(APPEND CMAKE_PREFIX_PATH "path/to/laminar-sdk/cmake")
 #   find_package(Laminar REQUIRED)
@@ -16,7 +16,7 @@ if(NOT TARGET Laminar::laminar)
 endif()
 
 set(Laminar_FOUND TRUE)
-set(Laminar_VERSION "1.1.0")
+set(Laminar_VERSION "1.2.0")
 set(Laminar_INCLUDE_DIRS "${_LAMINAR_SDK_ROOT}/include")
 set(Laminar_RUNTIME_DLL "${_LAMINAR_SDK_ROOT}/bin/laminar.dll")
 

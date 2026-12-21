@@ -45,3 +45,22 @@ pub fn device_adapter_luid(device: &ID3D11Device) -> Option<i64> {
     let hi = (desc.AdapterLuid.HighPart as u32) as u64;
     Some(((hi << 32) | lo) as i64)
 }
+
+/// Returns the human-readable DXGI adapter description string for any `ID3D11Device`.
+pub fn device_adapter_name(device: &ID3D11Device) -> String {
+    let Ok(dxgi_dev) = device.cast::<IDXGIDevice>() else {
+        return "Unknown GPU".to_string();
+    };
+    let Ok(adapter) = (unsafe { dxgi_dev.GetAdapter() }) else {
+        return "Unknown GPU".to_string();
+    };
+    let Ok(desc) = (unsafe { adapter.GetDesc() }) else {
+        return "Unknown GPU".to_string();
+    };
+    let end = desc
+        .Description
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(desc.Description.len());
+    String::from_utf16_lossy(&desc.Description[..end])
+}

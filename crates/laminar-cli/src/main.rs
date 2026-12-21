@@ -1,19 +1,19 @@
 //! Diagnostic inspector, orphan cleaner, and animated GPU + Audio test sender for Laminar & Spout2.
 
-use laminar_d3d11::{LaminarReceiver, LaminarSender, PollStatus, SenderSelector};
+use laminar_d3d11::{
+    device_adapter_name, LaminarReceiver, LaminarSender, PollStatus, SenderSelector,
+};
 use laminar_proto::types::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT};
 use laminar_proto::{
     clean_all_orphans, discover_streams, dxgi_format_name, qpc_now_ns, AlphaMode, BroadcastMode,
     ColorSpace, ProtocolKind,
 };
 use std::time::{Duration, Instant};
-use windows::core::Interface;
 use windows::Win32::Graphics::Direct3D11::{
     ID3D11Device, ID3D11Texture2D, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE,
     D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
-use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 
 fn arg_val<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
     args.windows(2)
@@ -191,24 +191,6 @@ fn cmd_test_send(args: &[String]) {
     }
 }
 
-fn gpu_adapter_name(device: &ID3D11Device) -> String {
-    let Ok(dxgi_dev) = device.cast::<IDXGIDevice>() else {
-        return "Unknown GPU".to_string();
-    };
-    let Ok(adapter) = (unsafe { dxgi_dev.GetAdapter() }) else {
-        return "Unknown GPU".to_string();
-    };
-    let Ok(desc) = (unsafe { adapter.GetDesc() }) else {
-        return "Unknown GPU".to_string();
-    };
-    let end = desc
-        .Description
-        .iter()
-        .position(|&c| c == 0)
-        .unwrap_or(desc.Description.len());
-    String::from_utf16_lossy(&desc.Description[..end])
-}
-
 fn create_gpu_texture(
     device: &ID3D11Device,
     width: u32,
@@ -374,7 +356,7 @@ fn cmd_bench(args: &[String]) {
         ColorSpace::Srgb,
     )
     .expect("failed to probe GPU adapter");
-    let gpu = gpu_adapter_name(probe.device());
+    let gpu = device_adapter_name(probe.device());
     drop(probe);
 
     println!("Laminar Benchmark — GPU: {gpu} | {frames} iterations (+20 warmup)");
