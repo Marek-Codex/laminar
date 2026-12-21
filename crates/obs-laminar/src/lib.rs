@@ -114,7 +114,7 @@ pub unsafe extern "C" fn obs_laminar_rust_init(
     program_out::init(cfg_path);
     api.log_str(
         LOG_INFO,
-        "[obs-laminar] Loaded Laminar v1.2.0 (Laminar Capture, Laminar Video Output, Tools -> Laminar Program Output)",
+        "[obs-laminar] Loaded Laminar v1.2.1 (Laminar Capture, Laminar Video Output, Tools -> Laminar Program Output)",
     );
     true
 }

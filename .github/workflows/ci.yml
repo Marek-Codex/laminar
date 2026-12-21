@@ -27,8 +27,11 @@ jobs:
       - name: Unit tests
         run: cargo test --workspace --lib --target x86_64-pc-windows-msvc
 
-      - name: Build release SDK, CLI & Monitor
-        run: cargo build -p laminar-ffi -p laminar-cli -p laminar-monitor --release --target x86_64-pc-windows-msvc
+      - name: Build release SDK & CLI
+        run: cargo build -p laminar-ffi -p laminar-cli --release --target x86_64-pc-windows-msvc
+
+      - name: Build standalone Laminar Monitor
+        run: cargo build -p laminar-monitor --release --target x86_64-pc-windows-msvc
 
       - uses: ilammy/msvc-dev-cmd@v1
 

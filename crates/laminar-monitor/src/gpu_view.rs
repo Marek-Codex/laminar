@@ -334,7 +334,7 @@ impl GpuView {
         let Some(ref rtv) = self.rtv else {
             return;
         };
-        let clear = [0.043f32, 0.059, 0.078, 1.0]; // #0B0F14
+        let clear = [0.043f32, 0.047, 0.055, 1.0]; // #0B0C0E Smoke ink
         unsafe {
             self.context
                 .OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);

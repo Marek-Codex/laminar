@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 //! Laminar Monitor — standalone zero-dependency Windows D3D11 GPU & audio stream inspector.
+//! Chrome uses pure-Rust Direct2D + DirectWrite styled after the PlexusOS "Smoke" design system.
 
 mod gpu_view;
 mod test_sender;
+mod ui_d2d;
 
 use gpu_view::GpuView;
 use laminar_d3d11::{
@@ -21,51 +23,57 @@ use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::time::{Duration, Instant};
 use test_sender::{TestSenderHandle, TEST_SENDER_NAME};
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
-use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
-    CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, Ellipse, EndPaint, FillRect,
-    InvalidateRect, LineTo, MoveToEx, RoundRect, SelectObject, SetBkMode, SetTextColor,
-    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DEFAULT_QUALITY, DT_CENTER,
-    DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE,
-    FW_BOLD, FW_NORMAL, FW_SEMIBOLD, HDC, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, SRCCOPY,
-    TRANSPARENT,
+use ui_d2d::{
+    Align, D2dUi, RectF, COL_ACCENT, COL_ACCENT_HOVER, COL_ACCENT_INK, COL_ACCENT_TINT, COL_AMBER,
+    COL_CRIMSON, COL_CRIMSON_TINT, COL_EMBER, COL_EMERALD, COL_HI, COL_LIFT, COL_LINE,
+    COL_LINE_STRONG, COL_LO, COL_METER_TRACK, COL_MID, COL_NAV_ACTIVE, COL_PANEL, COL_RAISED,
+    COL_VIOLET_TEXT, COL_VIOLET_TINT, COL_WASH, COL_WASH_HOVER,
 };
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{
+    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_BORDER_COLOR,
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, EndPaint, GetMonitorInfoW, InvalidateRect, MonitorFromWindow, ScreenToClient,
+    MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT,
+};
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_F5, VK_SPACE};
+use windows::Win32::UI::Controls::MARGINS;
+use windows::Win32::UI::HiDpi::{
+    GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_F5, VK_SPACE,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, LoadCursorW, MoveWindow,
-    PeekMessageW, PostQuitMessage, RegisterClassExW, SetCursor, SetWindowPos, TranslateMessage,
-    CS_HREDRAW, CS_VREDRAW, HWND_TOP, IDC_ARROW, IDC_HAND, MSG, PM_REMOVE, SWP_NOZORDER,
-    WINDOW_EX_STYLE, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_MOUSEMOVE, WM_PAINT, WM_QUIT, WM_SIZE, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN,
-    WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, IsZoomed, LoadCursorW,
+    MoveWindow, PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassExW, SetCursor,
+    SetWindowPos, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, HTBOTTOM, HTBOTTOMLEFT,
+    HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_TOP,
+    IDC_ARROW, IDC_HAND, MINMAXINFO, MSG, NCCALCSIZE_PARAMS, PM_REMOVE, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
+    WINDOW_EX_STYLE, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT, WM_QUIT,
+    WM_SIZE, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
-const SIDEBAR_W: i32 = 270;
-const TOOLBAR_H: i32 = 52;
-const BOTTOM_H: i32 = 138;
+const WM_MOUSELEAVE_MSG: u32 = 0x02A3;
+
+// PlexusOS Smoke layout constants (DIPs).
+const TITLEBAR_H: f32 = 40.0;
+const CAPTION_BTN_W: f32 = 46.0;
+const SIDEBAR_W: f32 = 248.0;
+const TOOLBAR_H: f32 = 52.0;
+const BOTTOM_H: f32 = 144.0;
+const PANEL_RADIUS: f32 = 16.0;
+const RESIZE_BORDER: f32 = 6.0;
+const VIEWPORT_PAD: f32 = 14.0;
 const TIMER_TICK_MS: u64 = 16;
 
-// Plexus Forge palette (BGR COLORREF helper).
-const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
-    COLORREF((r as u32) | ((g as u32) << 8) | ((b as u32) << 16))
-}
-const COL_BG: COLORREF = rgb(11, 15, 20); // #0B0F14
-const COL_CARD: COLORREF = rgb(18, 24, 33); // #121821
-const COL_CARD_ALT: COLORREF = rgb(22, 30, 41); // #161E29
-const COL_CARD_SEL: COLORREF = rgb(16, 40, 66); // #102842
-const COL_BORDER: COLORREF = rgb(31, 41, 56); // #1F2938
-const COL_ACCENT: COLORREF = rgb(60, 160, 255); // #3CA0FF
-const COL_EMERALD: COLORREF = rgb(78, 214, 167); // #4ED6A7
-const COL_AMBER: COLORREF = rgb(240, 179, 90); // #F0B35A
-const COL_RED: COLORREF = rgb(240, 90, 110); // #F05A6E
-const COL_TEXT: COLORREF = rgb(232, 239, 247); // #E8EFF7
-const COL_MUTED: COLORREF = rgb(141, 155, 176); // #8D9BB0
-const COL_FAINT: COLORREF = rgb(95, 110, 132); // #5F6E84
-const COL_METER_BG: COLORREF = rgb(12, 17, 24);
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(Some(0)).collect()
@@ -73,6 +81,9 @@ fn wide(s: &str) -> Vec<u16> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HitAction {
+    Minimize,
+    Maximize,
+    Close,
     SelectSender(usize),
     Refresh,
     ToggleTestCard,
@@ -83,65 +94,15 @@ enum HitAction {
 
 #[derive(Clone, Copy)]
 struct HitZone {
-    rect: RECT,
+    rect: RectF,
     action: HitAction,
-}
-
-struct Fonts {
-    title: windows::Win32::Graphics::Gdi::HFONT,
-    body: windows::Win32::Graphics::Gdi::HFONT,
-    body_bold: windows::Win32::Graphics::Gdi::HFONT,
-    small: windows::Win32::Graphics::Gdi::HFONT,
-    mono: windows::Win32::Graphics::Gdi::HFONT,
-}
-
-impl Fonts {
-    fn create() -> Self {
-        unsafe {
-            let make = |height: i32, weight: i32, face: &str| {
-                let name = wide(face);
-                CreateFontW(
-                    height,
-                    0,
-                    0,
-                    0,
-                    weight,
-                    0,
-                    0,
-                    0,
-                    DEFAULT_CHARSET.0 as u32,
-                    OUT_DEFAULT_PRECIS.0 as u32,
-                    CLIP_DEFAULT_PRECIS.0 as u32,
-                    DEFAULT_QUALITY.0 as u32,
-                    (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
-                    PCWSTR(name.as_ptr()),
-                )
-            };
-            Self {
-                title: make(-16, FW_BOLD.0 as i32, "Segoe UI"),
-                body: make(-13, FW_NORMAL.0 as i32, "Segoe UI"),
-                body_bold: make(-13, FW_SEMIBOLD.0 as i32, "Segoe UI"),
-                small: make(-11, FW_NORMAL.0 as i32, "Segoe UI"),
-                mono: make(-12, FW_NORMAL.0 as i32, "Consolas"),
-            }
-        }
-    }
-}
-
-impl Drop for Fonts {
-    fn drop(&mut self) {
-        unsafe {
-            for f in [self.title, self.body, self.body_bold, self.small, self.mono] {
-                let _ = DeleteObject(f);
-            }
-        }
-    }
 }
 
 struct AppState {
     hwnd: HWND,
     view_hwnd: HWND,
     gpu_view: GpuView,
+    d2d: D2dUi,
     receiver: LaminarReceiver,
     streams: Vec<StreamInfo>,
     selected_name: Option<String>,
@@ -156,14 +117,27 @@ struct AppState {
     toast_until: Option<Instant>,
     hit_zones: Vec<HitZone>,
     hover_action: Option<HitAction>,
+    tracking_leave: bool,
     last_discovery: Instant,
     last_tick: Instant,
-    fonts: Fonts,
-    client_w: i32,
-    client_h: i32,
+    dpi: f32,
+    client_w_px: i32,
+    client_h_px: i32,
 }
 
 impl AppState {
+    fn dpi_scale(&self) -> f32 {
+        (self.dpi / 96.0).max(0.5)
+    }
+
+    fn client_w_dip(&self) -> f32 {
+        self.client_w_px as f32 / self.dpi_scale()
+    }
+
+    fn client_h_dip(&self) -> f32 {
+        self.client_h_px as f32 / self.dpi_scale()
+    }
+
     fn refresh_streams(&mut self) {
         self.streams = discover_streams();
         if let Some(ref sel) = self.selected_name {
@@ -195,11 +169,23 @@ impl AppState {
         None
     }
 
+    fn viewport_rect_dip(&self) -> RectF {
+        let cw = self.client_w_dip();
+        let ch = self.client_h_dip();
+        let left = SIDEBAR_W + VIEWPORT_PAD;
+        let top = TITLEBAR_H + TOOLBAR_H;
+        let right = (cw - VIEWPORT_PAD).max(left + 1.0);
+        let bottom = (ch - BOTTOM_H - 6.0).max(top + 1.0);
+        RectF::new(left, top, right, bottom)
+    }
+
     fn layout_child_view(&mut self) {
-        let vx = SIDEBAR_W + 14;
-        let vy = TOOLBAR_H + 10;
-        let vw = (self.client_w - SIDEBAR_W - 28).max(1);
-        let vh = (self.client_h - TOOLBAR_H - BOTTOM_H - 20).max(1);
+        let s = self.dpi_scale();
+        let vp = self.viewport_rect_dip();
+        let vx = (vp.left * s).round() as i32;
+        let vy = (vp.top * s).round() as i32;
+        let vw = ((vp.width() * s).round() as i32).max(1);
+        let vh = ((vp.height() * s).round() as i32).max(1);
         unsafe {
             let _ = MoveWindow(self.view_hwnd, vx, vy, vw, vh, true);
         }
@@ -208,6 +194,19 @@ impl AppState {
 
     fn handle_action(&mut self, action: HitAction) {
         match action {
+            HitAction::Minimize => unsafe {
+                let _ = ShowWindow(self.hwnd, SW_MINIMIZE);
+                return;
+            },
+            HitAction::Maximize => unsafe {
+                let zoomed = IsZoomed(self.hwnd).as_bool();
+                let _ = ShowWindow(self.hwnd, if zoomed { SW_RESTORE } else { SW_MAXIMIZE });
+                return;
+            },
+            HitAction::Close => unsafe {
+                let _ = PostMessageW(self.hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+                return;
+            },
             HitAction::SelectSender(idx) => {
                 if let Some(info) = self.streams.get(idx) {
                     if self.selected_name.as_deref() != Some(info.name.as_str()) {
@@ -317,871 +316,589 @@ thread_local! {
     static APP: RefCell<Option<AppState>> = const { RefCell::new(None) };
 }
 
-fn fill_solid(hdc: HDC, r: RECT, col: COLORREF) {
-    unsafe {
-        let br = CreateSolidBrush(col);
-        FillRect(hdc, &r, br);
-        let _ = DeleteObject(br);
-    }
-}
-
-fn draw_round_card(hdc: HDC, r: RECT, fill: COLORREF, border: COLORREF, radius: i32) {
-    unsafe {
-        let br = CreateSolidBrush(fill);
-        let pen = CreatePen(PS_SOLID, 1, border);
-        let old_br = SelectObject(hdc, br);
-        let old_pen = SelectObject(hdc, pen);
-        let _ = RoundRect(hdc, r.left, r.top, r.right, r.bottom, radius, radius);
-        SelectObject(hdc, old_br);
-        SelectObject(hdc, old_pen);
-        let _ = DeleteObject(br);
-        let _ = DeleteObject(pen);
-    }
-}
-
-fn draw_text(
-    hdc: HDC,
-    text: &str,
-    mut r: RECT,
-    col: COLORREF,
-    font: windows::Win32::Graphics::Gdi::HFONT,
-    flags: u32,
-) {
-    unsafe {
-        SelectObject(hdc, font);
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, col);
-        let mut buf = wide(text);
-        let len = (buf.len() - 1) as i32;
-        let _ = DrawTextW(
-            hdc,
-            &mut buf[..len as usize],
-            &mut r,
-            windows::Win32::Graphics::Gdi::DRAW_TEXT_FORMAT(flags | DT_NOPREFIX.0),
-        );
-    }
-}
-
-fn draw_dot(hdc: HDC, cx: i32, cy: i32, radius: i32, col: COLORREF) {
-    unsafe {
-        let br = CreateSolidBrush(col);
-        let pen = CreatePen(PS_SOLID, 1, col);
-        let old_br = SelectObject(hdc, br);
-        let old_pen = SelectObject(hdc, pen);
-        let _ = Ellipse(hdc, cx - radius, cy - radius, cx + radius, cy + radius);
-        SelectObject(hdc, old_br);
-        SelectObject(hdc, old_pen);
-        let _ = DeleteObject(br);
-        let _ = DeleteObject(pen);
-    }
+fn hit_test(zones: &[HitZone], x: f32, y: f32) -> Option<HitAction> {
+    zones
+        .iter()
+        .find(|z| z.rect.contains(x, y))
+        .map(|z| z.action)
 }
 
 fn paint_ui(hwnd: HWND) {
     let mut ps = PAINTSTRUCT::default();
-    let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
+    unsafe {
+        let _ = BeginPaint(hwnd, &mut ps);
+    }
+    let is_maximized = unsafe { IsZoomed(hwnd).as_bool() };
+
     APP.with(|cell| {
         let mut borrow = cell.borrow_mut();
         let Some(app) = borrow.as_mut() else {
             return;
         };
-        let cw = app.client_w.max(1);
-        let ch = app.client_h.max(1);
 
-        unsafe {
-            let mem_dc = CreateCompatibleDC(hdc);
-            let bmp = CreateCompatibleBitmap(hdc, cw, ch);
-            let old_bmp = SelectObject(mem_dc, bmp);
-
-            fill_solid(
-                mem_dc,
-                RECT {
-                    left: 0,
-                    top: 0,
-                    right: cw,
-                    bottom: ch,
-                },
-                COL_BG,
-            );
-
-            app.hit_zones.clear();
-
-            // Sidebar background card
-            let sb = RECT {
-                left: 0,
-                top: 0,
-                right: SIDEBAR_W,
-                bottom: ch,
-            };
-            fill_solid(mem_dc, sb, COL_CARD);
-            fill_solid(
-                mem_dc,
-                RECT {
-                    left: SIDEBAR_W - 1,
-                    top: 0,
-                    right: SIDEBAR_W,
-                    bottom: ch,
-                },
-                COL_BORDER,
-            );
-
-            // Brand header
-            draw_text(
-                mem_dc,
-                "LAMINAR MONITOR",
-                RECT {
-                    left: 16,
-                    top: 14,
-                    right: 204,
-                    bottom: 36,
-                },
-                COL_TEXT,
-                app.fonts.title,
-                DT_LEFT.0 | DT_VCENTER.0 | DT_SINGLELINE.0,
-            );
-            let ver_rect = RECT {
-                left: 206,
-                top: 16,
-                right: 254,
-                bottom: 34,
-            };
-            draw_round_card(mem_dc, ver_rect, COL_CARD_SEL, COL_ACCENT, 8);
-            draw_text(
-                mem_dc,
-                "v1.2.0",
-                ver_rect,
-                COL_ACCENT,
-                app.fonts.small,
-                DT_CENTER.0 | DT_VCENTER.0 | DT_SINGLELINE.0,
-            );
-            draw_text(
-                mem_dc,
-                "Plexus Forge · GPU & Audio Inspector",
-                RECT {
-                    left: 16,
-                    top: 36,
-                    right: SIDEBAR_W - 16,
-                    bottom: 52,
-                },
-                COL_MUTED,
-                app.fonts.small,
-                DT_LEFT.0 | DT_VCENTER.0 | DT_SINGLELINE.0,
-            );
-            fill_solid(
-                mem_dc,
-                RECT {
-                    left: 16,
-                    top: 60,
-                    right: SIDEBAR_W - 16,
-                    bottom: 61,
-                },
-                COL_BORDER,
-            );
-
-            // Senders section header + Refresh button
-            draw_text(
-                mem_dc,
-                &format!("ACTIVE SENDERS ({})", app.streams.len()),
-                RECT {
-                    left: 16,
-                    top: 72,
-                    right: 192,
-                    bottom: 92,
-                },
-                COL_MUTED,
-                app.fonts.small,
-                DT_LEFT.0 | DT_VCENTER.0 | DT_SINGLELINE.0,
-            );
-            let refresh_r = RECT {
-                left: SIDEBAR_W - 76,
-                top: 70,
-                right: SIDEBAR_W - 16,
-                bottom: 92,
-            };
-            let rf_hov = app.hover_action == Some(HitAction::Refresh);
-            draw_round_card(
-                mem_dc,
-                refresh_r,
-                if rf_hov { COL_CARD_ALT } else { COL_BG },
-                if rf_hov { COL_ACCENT } else { COL_BORDER },
-                8,
-            );
-            draw_text(
-                mem_dc,
-                "Refresh",
-                refresh_r,
-                if rf_hov { COL_TEXT } else { COL_MUTED },
-                app.fonts.small,
-                DT_CENTER.0 | DT_VCENTER.0 | DT_SINGLELINE.0,
-            );
-            app.hit_zones.push(HitZone {
-                rect: refresh_r,
-                action: HitAction::Refresh,
-            });
-
-            // Sender cards
-            let mut y = 102;
-            let max_y = ch - 128;
-            if app.streams.is_empty() {
-                draw_round_card(
-                    mem_dc,
-                    RECT {
-                        left: 14,
-                        top: y,
-                        right: SIDEBAR_W - 14,
-                        bottom: y + 66,
-                    },
-                    COL_BG,
-                    COL_BORDER,
-                    10,
-                );
-                draw_text(
-                    mem_dc,
-                    "No senders detected.",
-                    RECT {
-                        left: 24,
-                        top: y + 12,
-                        right: SIDEBAR_W - 24,
-                        bottom: y + 32,
-                    },
-                    COL_MUTED,
-                    app.fonts.body_bold,
-                    DT_LEFT.0 | DT_VCENTER.0 | DT_SINGLELINE.0,
-                );
-                draw_text(
-                    mem_dc,
-                    "Click Start Test Card below or launch OBS.",
-                    RECT {
-                        left: 24,
-                        top: y + 34,
-                        right: SIDEBAR_W - 24,
-                        bottom: y + 54,
-                    },
-                    COL_FAINT,
-                    app.fonts.small,
-                    DT_LEFT.0 | DT_VCENTER.0 | DT_SINGLELINE.0,
-                );
-            } else {
-                for (i, s) in app.streams.iter().enumerate() {
-                    if y + 60 > max_y {
-                        break;
-                    }
-                    let card_r = RECT {
-                        left: 14,
-                        top: y,
-                        right: SIDEBAR_W - 14,
-                        bottom: y + 56,
-                    };
-                    let selected = app.selected_name.as_deref() == Some(s.name.as_str());
-                    let hovered = app.hover_action == Some(HitAction::SelectSender(i));
-                    draw_round_card(
-                        mem_dc,
-                        card_r,
-                        if selected {
-                            COL_CARD_SEL
-                        } else if hovered {
-                            COL_CARD_ALT
-                        } else {
-                            COL_BG
-                        },
-                        if selected {
-                            COL_ACCENT
-                        } else if hovered {
-                            COL_FAINT
-                        } else {
-                            COL_BORDER
-                        },
-                        10,
-                    );
-                    draw_text(
-                        mem_dc,
-                        &s.name,
-                        RECT {
-                            left: 24,
-                            top: y + 7,
-                            right: SIDEBAR_W - 82,
-                            bottom: y + 27,
-                        },
-                        if selected {
-                            COL_TEXT
-                        } else {
-                            rgb(210, 220, 232)
-                        },
-                        app.fonts.body_bold,
-                        DT_LEFT.0 | DT_VCENTER.0 | DT_SINGLELINE.0 | DT_END_ELLIPSIS.0,
-                    );
-                    let proto_label = match (s.protocol, s.also_spout2) {
-                        (ProtocolKind::LaminarV1, true) => "DUAL",
-                        (ProtocolKind::LaminarV1, false) => "LAMINAR",
-                        (ProtocolKind::Spout2, _) => "SPOUT2",
-                    };
-                    let proto_col = match s.protocol {
-                        ProtocolKind::LaminarV1 => COL_ACCENT,
-                        ProtocolKind::Spout2 => COL_AMBER,
-                    };
-                    let badge_r = RECT {
-                        left: SIDEBAR_W - 76,
-                        top: y + 9,
-                        right: SIDEBAR_W - 22,
-                        bottom: y + 25,
-                    };
-                    draw_round_card(mem_dc, badge_r, COL_CARD, proto_col, 6);
-                    draw_text(
-                        mem_dc,
-                        proto_label,
-                        badge_r,
-                        proto_col,
-                        app.fonts.small,
-                        DT_CENTER.0 | DT_VCENTER.0 | DT_SINGLELINE.0,
-                    );
-                    let meta_line = if s.has_audio {
-                        format!(
-                            "{}x{} · {} · AUDIO",
-                            s.width,
-                            s.height,
-                            dxgi_format_name(s.dxgi_format)
-                        )
-                    } else {
-                        format!(
-                            "{}x{} · {}",
-                            s.width,
-                            s.height,
-                            dxgi_format_name(s.dxgi_format)
-                        )
-                    };
-                    draw_text(
-                        mem_dc,
-                        &meta_line,
-                        RECT {
-                            left: 24,
-                            top: y + 29,
-                            right: SIDEBAR_W - 22,
-                            bottom: y + 48,
-                        },
-                        COL_MUTED,
-                        app.fonts.small,
-                        DT_LEFT.0 | DT_VCENTER.0 | DT_SINGLELINE.0 | DT_END_ELLIPSIS.0,
-                    );
-                    app.hit_zones.push(HitZone {
-                        rect: card_r,
-                        action: HitAction::SelectSender(i),
-                    });
-                    y += 64;
-                }
-            }
-
-            // Bottom sidebar action buttons
-            let test_r = RECT {
-                left: 14,
-                top: ch - 96,
-                right: SIDEBAR_W - 14,
-                bottom: ch - 58,
-            };
-            let test_on = app.test_sender.is_some();
-            let t_hov = app.hover_action == Some(HitAction::ToggleTestCard);
-            draw_round_card(
-                mem_dc,
-                test_r,
-                if test_on {
-                    rgb(56, 36, 20)
-                } else if t_hov {
-                    rgb(44, 138, 224)
-                } else {
-                    COL_ACCENT
-                },
-                if test_on { COL_AMBER } else { COL_ACCENT },
-                10,
-            );
-            draw_text(
-                mem_dc,
-                if test_on {
-                    "Stop Test Card"
-                } else {
-                    "Start Test Card + Audio"
-                },
-                test_r,
-                if test_on { COL_AMBER } else { rgb(8, 16, 26) },
-                app.fonts.body_bold,
-                DT_CENTER.0 | DT_VCENTER.0 | DT_SINGLELINE.0,
-            );
-            app.hit_zones.push(HitZone {
-                rect: test_r,
-                action: HitAction::ToggleTestCard,
-            });
-
-            let clean_r = RECT {
-                left: 14,
-                top: ch - 50,
-                right: SIDEBAR_W - 14,
-                bottom: ch - 16,
-            };
-            let c_hov = app.hover_action == Some(HitAction::CleanOrphans);
-            draw_round_card(
-                mem_dc,
-                clean_r,
-                if c_hov { COL_CARD_ALT } else { COL_BG },
-                if c_hov { COL_ACCENT } else { COL_BORDER },
-                10,
-            );
-            draw_text(
-                mem_dc,
-                "Clean Orphans",
-                clean_r,
-                if c_hov { COL_TEXT } else { COL_MUTED },
-                app.fonts.body,
-                DT_CENTER.0 | DT_VCENTER.0 | DT_SINGLELINE.0,
-            );
-            app.hit_zones.push(HitZone {
-                rect: clean_r,
-                action: HitAction::CleanOrphans,
-            });
-
-            // Top toolbar
-            fill_solid(
-                mem_dc,
-                RECT {
-                    left: SIDEBAR_W,
-                    top: 0,
-                    right: cw,
-                    bottom: TOOLBAR_H,
-                },
-                COL_CARD,
-            );
-            fill_solid(
-                mem_dc,
-                RECT {
-                    left: SIDEBAR_W,
-                    top: TOOLBAR_H - 1,
-                    right: cw,
-                    bottom: TOOLBAR_H,
-                },
-                COL_BORDER,
-            );
-
-            let live_dot = if app.last_meta.is_some() {
-                COL_EMERALD
-            } else {
-                COL_FAINT
-            };
-            draw_dot(mem_dc, SIDEBAR_W + 24, 26, 5, live_dot);
-            let status_title = match (&app.last_meta, &app.selected_name) {
-                (Some(_), Some(name)) => format!("LIVE · {name}"),
-                _ => "STANDBY · Waiting for sender".to_string(),
-            };
-            draw_text(
-                mem_dc,
-                &status_title,
-                RECT {
-                    left: SIDEBAR_W + 38,
-                    top: 10,
-                    right: cw - 360,
-                    bottom: 42,
-                },
-                if app.last_meta.is_some() {
-                    COL_TEXT
-                } else {
-                    COL_MUTED
-                },
-                app.fonts.body_bold,
-                DT_LEFT.0 | DT_VCENTER.0 | DT_SINGLELINE.0 | DT_END_ELLIPSIS.0,
-            );
-
-            // Transport badge + toggle buttons
-            if let Some(meta) = app.last_meta {
-                let (tr_text, tr_col) = match (meta.protocol, meta.cross_gpu_fallback) {
-                    (ProtocolKind::Spout2, _) => ("Spout2 Legacy", COL_AMBER),
-                    (_, true) => ("Cross-GPU Mirror", COL_AMBER),
-                    (_, false) => ("Zero-Copy NT", COL_EMERALD),
-                };
-                let tr_r = RECT {
-                    left: cw - 388,
-                    top: 13,
-                    right: cw - 270,
-                    bottom: 39,
-                };
-                draw_round_card(mem_dc, tr_r, COL_BG, tr_col, 8);
-                draw_text(
-                    mem_dc,
-                    tr_text,
-                    tr_r,
-                    tr_col,
-                    app.fonts.small,
-                    DT_CENTER.0 | DT_VCENTER.0 | DT_SINGLELINE.0,
-                );
-            }
-
-            let cb_r = RECT {
-                left: cw - 258,
-                top: 13,
-                right: cw - 144,
-                bottom: 39,
-            };
-            draw_round_card(
-                mem_dc,
-                cb_r,
-                if app.checkerboard {
-                    COL_CARD_SEL
-                } else {
-                    COL_BG
-                },
-                if app.checkerboard {
-                    COL_ACCENT
-                } else {
-                    COL_BORDER
-                },
-                8,
-            );
-            draw_text(
-                mem_dc,
-                if app.checkerboard {
-                    "Alpha Grid: ON"
-                } else {
-                    "Alpha Grid: OFF"
-                },
-                cb_r,
-                if app.checkerboard {
-                    COL_ACCENT
-                } else {
-                    COL_MUTED
-                },
-                app.fonts.small,
-                DT_CENTER.0 | DT_VCENTER.0 | DT_SINGLELINE.0,
-            );
-            app.hit_zones.push(HitZone {
-                rect: cb_r,
-                action: HitAction::ToggleCheckerboard,
-            });
-
-            let cg_r = RECT {
-                left: cw - 134,
-                top: 13,
-                right: cw - 14,
-                bottom: 39,
-            };
-            draw_round_card(
-                mem_dc,
-                cg_r,
-                if app.force_cross_gpu {
-                    rgb(56, 36, 20)
-                } else {
-                    COL_BG
-                },
-                if app.force_cross_gpu {
-                    COL_AMBER
-                } else {
-                    COL_BORDER
-                },
-                8,
-            );
-            draw_text(
-                mem_dc,
-                if app.force_cross_gpu {
-                    "Cross-GPU: ON"
-                } else {
-                    "Force Cross-GPU"
-                },
-                cg_r,
-                if app.force_cross_gpu {
-                    COL_AMBER
-                } else {
-                    COL_MUTED
-                },
-                app.fonts.small,
-                DT_CENTER.0 | DT_VCENTER.0 | DT_SINGLELINE.0,
-            );
-            app.hit_zones.push(HitZone {
-                rect: cg_r,
-                action: HitAction::ToggleForceCrossGpu,
-            });
-
-            // Viewport frame border
-            let vp_frame = RECT {
-                left: SIDEBAR_W + 13,
-                top: TOOLBAR_H + 9,
-                right: cw - 13,
-                bottom: ch - BOTTOM_H - 9,
-            };
-            draw_round_card(mem_dc, vp_frame, COL_BG, COL_BORDER, 2);
-
-            // Bottom telemetry strip
-            let by = ch - BOTTOM_H;
-            let split_x = SIDEBAR_W + ((cw - SIDEBAR_W) * 58) / 100;
-            let tel_card = RECT {
-                left: SIDEBAR_W + 14,
-                top: by + 6,
-                right: split_x - 6,
-                bottom: ch - 12,
-            };
-            let aud_card = RECT {
-                left: split_x + 6,
-                top: by + 6,
-                right: cw - 14,
-                bottom: ch - 12,
-            };
-            draw_round_card(mem_dc, tel_card, COL_CARD, COL_BORDER, 10);
-            draw_round_card(mem_dc, aud_card, COL_CARD, COL_BORDER, 10);
-
-            // Telemetry card content
-            draw_text(
-                mem_dc,
-                if let Some(toast) = app.active_toast() {
-                    toast
-                } else {
-                    "STREAM & GPU TELEMETRY"
-                },
-                RECT {
-                    left: tel_card.left + 14,
-                    top: tel_card.top + 8,
-                    right: tel_card.right - 14,
-                    bottom: tel_card.top + 26,
-                },
-                if app.active_toast().is_some() {
-                    COL_ACCENT
-                } else {
-                    COL_MUTED
-                },
-                app.fonts.small,
-                DT_LEFT.0 | DT_VCENTER.0 | DT_SINGLELINE.0 | DT_END_ELLIPSIS.0,
-            );
-
-            let (line1, line2) = if let Some(m) = app.last_meta {
-                let alpha = match m.alpha_mode {
-                    AlphaMode::Premultiplied => "Premult",
-                    AlphaMode::Straight => "Straight",
-                    AlphaMode::Opaque => "Opaque",
-                };
-                let cs = match m.color_space {
-                    ColorSpace::Srgb => "sRGB",
-                    ColorSpace::LinearSrgb => "Linear",
-                    ColorSpace::Hdr10Pq => "HDR10 PQ",
-                    ColorSpace::HdrScRgb => "scRGB HDR",
-                };
-                (
-                    format!(
-                        "{}x{}  ·  {}  ·  {}  ·  {}",
-                        m.width,
-                        m.height,
-                        dxgi_format_name(m.dxgi_format),
-                        alpha,
-                        cs
-                    ),
-                    format!(
-                        "{:5.1} FPS  ·  {:4.1} ms avg  ·  {:4.1} ms p99  ·  #{}",
-                        app.telemetry.fps(),
-                        app.telemetry.avg_ms(),
-                        app.telemetry.p99_ms(),
-                        m.frame_number
-                    ),
-                )
-            } else {
-                (
-                    "No active video frame".to_string(),
-                    "Waiting for Laminar v1 or Spout2 stream...".to_string(),
-                )
-            };
-            draw_text(
-                mem_dc,
-                &line1,
-                RECT {
-                    left: tel_card.left + 14,
-                    top: tel_card.top + 28,
-                    right: tel_card.right - 14,
-                    bottom: tel_card.top + 48,
-                },
-                COL_TEXT,
-                app.fonts.mono,
-                DT_LEFT.0 | DT_VCENTER.0 | DT_SINGLELINE.0 | DT_END_ELLIPSIS.0,
-            );
-            draw_text(
-                mem_dc,
-                &line2,
-                RECT {
-                    left: tel_card.left + 14,
-                    top: tel_card.top + 48,
-                    right: tel_card.right - 14,
-                    bottom: tel_card.top + 66,
-                },
-                COL_EMERALD,
-                app.fonts.mono,
-                DT_LEFT.0 | DT_VCENTER.0 | DT_SINGLELINE.0 | DT_END_ELLIPSIS.0,
-            );
-            draw_text(
-                mem_dc,
-                app.gpu_view.adapter_name(),
-                RECT {
-                    left: tel_card.left + 14,
-                    top: tel_card.bottom - 22,
-                    right: tel_card.right - 14,
-                    bottom: tel_card.bottom - 6,
-                },
-                COL_FAINT,
-                app.fonts.small,
-                DT_LEFT.0 | DT_VCENTER.0 | DT_SINGLELINE.0 | DT_END_ELLIPSIS.0,
-            );
-
-            // 60-sample frame-time sparkline
-            let sp_r = RECT {
-                left: tel_card.left + 14,
-                top: tel_card.top + 70,
-                right: tel_card.right - 14,
-                bottom: tel_card.bottom - 26,
-            };
-            fill_solid(mem_dc, sp_r, COL_METER_BG);
-            let spark = app.telemetry.sparkline();
-            if spark.len() >= 2 {
-                let max_ms = spark.iter().copied().fold(20.0f64, f64::max).max(16.7);
-                let pen = CreatePen(PS_SOLID, 2, COL_ACCENT);
-                let old_pen = SelectObject(mem_dc, pen);
-                let sw = (sp_r.right - sp_r.left - 4).max(1) as f64;
-                let sh = (sp_r.bottom - sp_r.top - 4).max(1) as f64;
-                for (i, &ms) in spark.iter().enumerate() {
-                    let px = sp_r.left + 2 + ((i as f64 / (spark.len() - 1) as f64) * sw) as i32;
-                    let frac = (ms / max_ms).clamp(0.0, 1.0);
-                    let py = sp_r.bottom - 2 - (frac * sh) as i32;
-                    if i == 0 {
-                        let _ = MoveToEx(mem_dc, px, py, None);
-                    } else {
-                        let _ = LineTo(mem_dc, px, py);
-                    }
-                }
-                SelectObject(mem_dc, old_pen);
-                let _ = DeleteObject(pen);
-            }
-
-            // Synced Audio Meters card
-            let aud_title = if app.meters.is_active() {
-                format!(
-                    "SYNCED AUDIO  ·  {} kHz  ·  {} ({} ch)",
-                    app.meters.sample_rate() / 1000,
-                    channel_layout_label(app.meters.channel_count()),
-                    app.meters.channel_count()
-                )
-            } else {
-                "SYNCED AUDIO  ·  No signal".to_string()
-            };
-            draw_text(
-                mem_dc,
-                &aud_title,
-                RECT {
-                    left: aud_card.left + 14,
-                    top: aud_card.top + 8,
-                    right: aud_card.right - 14,
-                    bottom: aud_card.top + 26,
-                },
-                COL_MUTED,
-                app.fonts.small,
-                DT_LEFT.0 | DT_VCENTER.0 | DT_SINGLELINE.0 | DT_END_ELLIPSIS.0,
-            );
-
-            let show_ch = if app.meters.channel_count() > 0 {
-                app.meters.channel_count() as usize
-            } else {
-                2
-            };
-            let avail_h = (aud_card.bottom - aud_card.top - 36).max(20);
-            let row_h = (avail_h / show_ch.max(1) as i32).clamp(10, 26);
-            let bar_h = (row_h - 6).max(6);
-            let bar_left = aud_card.left + 46;
-            let bar_right = aud_card.right - 66;
-            let bar_w = (bar_right - bar_left).max(20);
-
-            for (c, label) in CHANNEL_LABELS.iter().take(show_ch).enumerate() {
-                let ry = aud_card.top + 30 + (c as i32) * row_h;
-                draw_text(
-                    mem_dc,
-                    label,
-                    RECT {
-                        left: aud_card.left + 14,
-                        top: ry,
-                        right: bar_left - 6,
-                        bottom: ry + bar_h + 2,
-                    },
-                    COL_MUTED,
-                    app.fonts.small,
-                    DT_LEFT.0 | DT_VCENTER.0 | DT_SINGLELINE.0,
-                );
-                let bg_r = RECT {
-                    left: bar_left,
-                    top: ry + 2,
-                    right: bar_right,
-                    bottom: ry + 2 + bar_h,
-                };
-                fill_solid(mem_dc, bg_r, COL_METER_BG);
-
-                let rms_px =
-                    ((app.meters.rms_norm(c) * bar_w as f32).round() as i32).clamp(0, bar_w);
-                if rms_px > 0 {
-                    let level_col = if app.meters.peak_norm(c) > 0.90 {
-                        COL_RED
-                    } else if app.meters.peak_norm(c) > 0.72 {
-                        COL_AMBER
-                    } else {
-                        COL_EMERALD
-                    };
-                    fill_solid(
-                        mem_dc,
-                        RECT {
-                            left: bar_left,
-                            top: ry + 2,
-                            right: bar_left + rms_px,
-                            bottom: ry + 2 + bar_h,
-                        },
-                        level_col,
-                    );
-                }
-                let hold = app.meters.hold_norm(c);
-                if hold > 0.01 {
-                    let hx =
-                        bar_left + ((hold * (bar_w - 2) as f32).round() as i32).clamp(0, bar_w - 2);
-                    fill_solid(
-                        mem_dc,
-                        RECT {
-                            left: hx,
-                            top: ry + 1,
-                            right: hx + 2,
-                            bottom: ry + 3 + bar_h,
-                        },
-                        COL_TEXT,
-                    );
-                }
-                let db = app.meters.peak_db(c);
-                let db_txt = if app.meters.is_active() && db > -59.5 {
-                    format!("{db:>5.1}")
-                } else {
-                    "  -∞ ".to_string()
-                };
-                draw_text(
-                    mem_dc,
-                    &db_txt,
-                    RECT {
-                        left: bar_right + 6,
-                        top: ry,
-                        right: aud_card.right - 10,
-                        bottom: ry + bar_h + 2,
-                    },
-                    COL_MUTED,
-                    app.fonts.mono,
-                    DT_RIGHT.0 | DT_VCENTER.0 | DT_SINGLELINE.0,
-                );
-            }
-
-            let _ = BitBlt(hdc, 0, 0, cw, ch, mem_dc, 0, 0, SRCCOPY);
-            SelectObject(mem_dc, old_bmp);
-            let _ = DeleteObject(bmp);
-            let _ = DeleteDC(mem_dc);
+        let cw_px = app.client_w_px.max(1) as u32;
+        let ch_px = app.client_h_px.max(1) as u32;
+        if app.d2d.ensure_target(hwnd, cw_px, ch_px).is_err() {
+            return;
         }
+        if !app.d2d.begin_draw() {
+            return;
+        }
+
+        let cw = app.client_w_dip();
+        let ch = app.client_h_dip();
+        app.hit_zones.clear();
+
+        // 1. Custom 40px PlexusOS Smoke Title Bar (on COL_INK).
+        app.d2d.draw_plexus_mark(16.0, 11.5, 17.0);
+        app.d2d.draw_text(
+            "Laminar Monitor",
+            RectF::new(42.0, 0.0, 154.0, TITLEBAR_H),
+            COL_MID,
+            &app.d2d.fonts.title_bar,
+            Align::Left,
+        );
+        app.d2d.draw_chip(
+            RectF::new(152.0, 11.0, 198.0, 29.0),
+            &format!("v{APP_VERSION}"),
+            COL_NAV_ACTIVE,
+            COL_MID,
+        );
+
+        let min_r = RectF::new(
+            cw - CAPTION_BTN_W * 3.0,
+            0.0,
+            cw - CAPTION_BTN_W * 2.0,
+            TITLEBAR_H,
+        );
+        let max_r = RectF::new(
+            cw - CAPTION_BTN_W * 2.0,
+            0.0,
+            cw - CAPTION_BTN_W,
+            TITLEBAR_H,
+        );
+        let close_r = RectF::new(cw - CAPTION_BTN_W, 0.0, cw, TITLEBAR_H);
+        let cap_hover = match app.hover_action {
+            Some(HitAction::Minimize) => Some(0),
+            Some(HitAction::Maximize) => Some(1),
+            Some(HitAction::Close) => Some(2),
+            _ => None,
+        };
+        app.d2d
+            .draw_caption_icons(min_r, max_r, close_r, is_maximized, cap_hover);
+        app.hit_zones.push(HitZone {
+            rect: min_r,
+            action: HitAction::Minimize,
+        });
+        app.hit_zones.push(HitZone {
+            rect: max_r,
+            action: HitAction::Maximize,
+        });
+        app.hit_zones.push(HitZone {
+            rect: close_r,
+            action: HitAction::Close,
+        });
+
+        // 2. Open COL_INK Left Sidebar (248 DIP).
+        let sb_header_y = TITLEBAR_H + 14.0;
+        app.d2d.draw_text(
+            &format!("Active Senders ({})", app.streams.len()),
+            RectF::new(18.0, sb_header_y, SIDEBAR_W - 78.0, sb_header_y + 26.0),
+            COL_MID,
+            &app.d2d.fonts.section,
+            Align::Left,
+        );
+        let refresh_r = RectF::new(
+            SIDEBAR_W - 74.0,
+            sb_header_y + 1.0,
+            SIDEBAR_W - 14.0,
+            sb_header_y + 25.0,
+        );
+        let rf_hov = app.hover_action == Some(HitAction::Refresh);
+        app.d2d.fill_and_stroke_round_rect(
+            refresh_r,
+            7.0,
+            if rf_hov { COL_LIFT } else { COL_RAISED },
+            COL_LINE_STRONG,
+        );
+        app.d2d.draw_text(
+            "Refresh",
+            refresh_r,
+            if rf_hov { COL_HI } else { COL_MID },
+            &app.d2d.fonts.small,
+            Align::Center,
+        );
+        app.hit_zones.push(HitZone {
+            rect: refresh_r,
+            action: HitAction::Refresh,
+        });
+
+        let mut y = sb_header_y + 38.0;
+        let max_y = ch - 134.0;
+        if app.streams.is_empty() {
+            let empty_r = RectF::new(12.0, y, SIDEBAR_W - 12.0, y + 66.0);
+            app.d2d
+                .fill_and_stroke_round_rect(empty_r, 10.0, COL_WASH, COL_LINE);
+            app.d2d.draw_text(
+                "No senders detected",
+                RectF::new(24.0, y + 12.0, SIDEBAR_W - 24.0, y + 32.0),
+                COL_MID,
+                &app.d2d.fonts.body_bold,
+                Align::Left,
+            );
+            app.d2d.draw_text(
+                "Start the test card or open OBS.",
+                RectF::new(24.0, y + 34.0, SIDEBAR_W - 24.0, y + 54.0),
+                COL_LO,
+                &app.d2d.fonts.small,
+                Align::Left,
+            );
+        } else {
+            for (i, s) in app.streams.iter().enumerate() {
+                if y + 54.0 > max_y {
+                    break;
+                }
+                let card_r = RectF::new(12.0, y, SIDEBAR_W - 12.0, y + 52.0);
+                let selected = app.selected_name.as_deref() == Some(s.name.as_str());
+                let hovered = app.hover_action == Some(HitAction::SelectSender(i));
+                if selected {
+                    app.d2d.fill_round_rect(card_r, 8.0, COL_NAV_ACTIVE);
+                    app.d2d.fill_round_rect(
+                        RectF::new(
+                            card_r.left,
+                            card_r.top + 12.0,
+                            card_r.left + 2.5,
+                            card_r.bottom - 12.0,
+                        ),
+                        1.5,
+                        COL_ACCENT,
+                    );
+                } else if hovered {
+                    app.d2d.fill_round_rect(card_r, 8.0, COL_WASH_HOVER);
+                }
+
+                app.d2d.draw_text(
+                    &s.name,
+                    RectF::new(24.0, y + 6.0, SIDEBAR_W - 76.0, y + 26.0),
+                    if selected || hovered { COL_HI } else { COL_MID },
+                    if selected {
+                        &app.d2d.fonts.body_bold
+                    } else {
+                        &app.d2d.fonts.body
+                    },
+                    Align::Left,
+                );
+
+                let (proto_label, proto_bg, proto_fg) = match (s.protocol, s.also_spout2) {
+                    (ProtocolKind::LaminarV1, true) => ("DUAL", COL_ACCENT_TINT, COL_ACCENT),
+                    (ProtocolKind::LaminarV1, false) => ("LAM", COL_ACCENT_TINT, COL_ACCENT),
+                    (ProtocolKind::Spout2, _) => ("SPOUT", COL_VIOLET_TINT, COL_VIOLET_TEXT),
+                };
+                app.d2d.draw_chip(
+                    RectF::new(SIDEBAR_W - 68.0, y + 8.0, SIDEBAR_W - 20.0, y + 24.0),
+                    proto_label,
+                    proto_bg,
+                    proto_fg,
+                );
+
+                let meta_line = if s.has_audio {
+                    format!(
+                        "{}×{} · {} · Audio",
+                        s.width,
+                        s.height,
+                        dxgi_format_name(s.dxgi_format)
+                    )
+                } else {
+                    format!(
+                        "{}×{} · {}",
+                        s.width,
+                        s.height,
+                        dxgi_format_name(s.dxgi_format)
+                    )
+                };
+                app.d2d.draw_text(
+                    &meta_line,
+                    RectF::new(24.0, y + 26.0, SIDEBAR_W - 20.0, y + 46.0),
+                    COL_LO,
+                    &app.d2d.fonts.mono_small,
+                    Align::Left,
+                );
+                app.hit_zones.push(HitZone {
+                    rect: card_r,
+                    action: HitAction::SelectSender(i),
+                });
+                y += 58.0;
+            }
+        }
+
+        // Bottom sidebar CTAs + shortcut legend
+        let test_r = RectF::new(14.0, ch - 110.0, SIDEBAR_W - 14.0, ch - 74.0);
+        let test_on = app.test_sender.is_some();
+        let t_hov = app.hover_action == Some(HitAction::ToggleTestCard);
+        if test_on {
+            app.d2d.fill_and_stroke_round_rect(
+                test_r,
+                8.0,
+                if t_hov {
+                    ui_d2d::rgba(0x9E, 0x0B, 0x1F, 0.34)
+                } else {
+                    COL_CRIMSON_TINT
+                },
+                COL_CRIMSON,
+            );
+            app.d2d.draw_text(
+                "Stop Test Card",
+                test_r,
+                COL_EMBER,
+                &app.d2d.fonts.button_bold,
+                Align::Center,
+            );
+        } else {
+            app.d2d.fill_round_rect(
+                test_r,
+                8.0,
+                if t_hov { COL_ACCENT_HOVER } else { COL_ACCENT },
+            );
+            app.d2d.draw_text(
+                "Start Test Card + Audio",
+                test_r,
+                COL_ACCENT_INK,
+                &app.d2d.fonts.button_bold,
+                Align::Center,
+            );
+        }
+        app.hit_zones.push(HitZone {
+            rect: test_r,
+            action: HitAction::ToggleTestCard,
+        });
+
+        let clean_r = RectF::new(14.0, ch - 66.0, SIDEBAR_W - 14.0, ch - 32.0);
+        let c_hov = app.hover_action == Some(HitAction::CleanOrphans);
+        app.d2d.fill_and_stroke_round_rect(
+            clean_r,
+            8.0,
+            if c_hov { COL_LIFT } else { COL_RAISED },
+            COL_LINE_STRONG,
+        );
+        app.d2d.draw_text(
+            "Clean Orphans",
+            clean_r,
+            if c_hov { COL_HI } else { COL_MID },
+            &app.d2d.fonts.body,
+            Align::Center,
+        );
+        app.hit_zones.push(HitZone {
+            rect: clean_r,
+            action: HitAction::CleanOrphans,
+        });
+
+        app.d2d.draw_text(
+            "Space Test · C Grid · F5 Refresh",
+            RectF::new(14.0, ch - 26.0, SIDEBAR_W - 14.0, ch - 8.0),
+            COL_LO,
+            &app.d2d.fonts.small,
+            Align::Center,
+        );
+
+        // 3. Main `rounded-tl-2xl` Workspace Panel (COL_PANEL + COL_LINE border).
+        let panel_r = RectF::new(SIDEBAR_W, TITLEBAR_H, cw, ch);
+        app.d2d
+            .draw_rounded_tl_panel(panel_r, PANEL_RADIUS, COL_PANEL, COL_LINE);
+
+        // Top toolbar inside workspace panel (52 DIP).
+        let tb_top = TITLEBAR_H;
+        let tb_mid = tb_top + TOOLBAR_H * 0.5;
+        let live_dot = if app.last_meta.is_some() {
+            COL_EMERALD
+        } else {
+            COL_LO
+        };
+        app.d2d.fill_circle(SIDEBAR_W + 24.0, tb_mid, 4.0, live_dot);
+        let status_title = match (&app.last_meta, &app.selected_name) {
+            (Some(_), Some(name)) => format!("Live · {name}"),
+            _ => "Standby · Waiting for sender".to_string(),
+        };
+        app.d2d.draw_text(
+            &status_title,
+            RectF::new(SIDEBAR_W + 38.0, tb_top, cw - 390.0, tb_top + TOOLBAR_H),
+            if app.last_meta.is_some() {
+                COL_HI
+            } else {
+                COL_MID
+            },
+            &app.d2d.fonts.body_bold,
+            Align::Left,
+        );
+
+        if let Some(meta) = app.last_meta {
+            let (tr_text, tr_bg, tr_fg) = match (meta.protocol, meta.cross_gpu_fallback) {
+                (ProtocolKind::Spout2, _) => ("Spout2 Legacy", COL_VIOLET_TINT, COL_VIOLET_TEXT),
+                (_, true) => ("Cross-GPU Mirror", COL_VIOLET_TINT, COL_VIOLET_TEXT),
+                (_, false) => ("Zero-Copy NT", COL_ACCENT_TINT, COL_ACCENT),
+            };
+            app.d2d.draw_chip(
+                RectF::new(cw - 404.0, tb_mid - 11.0, cw - 284.0, tb_mid + 11.0),
+                tr_text,
+                tr_bg,
+                tr_fg,
+            );
+        }
+
+        // Two PlexusOS 40x22 pill Switch toggles.
+        let cb_lbl_r = RectF::new(cw - 270.0, tb_top, cw - 200.0, tb_top + TOOLBAR_H);
+        let cb_hit_r = RectF::new(cw - 270.0, tb_mid - 15.0, cw - 154.0, tb_mid + 15.0);
+        let cb_hov = app.hover_action == Some(HitAction::ToggleCheckerboard);
+        app.d2d.draw_text(
+            "Alpha Grid",
+            cb_lbl_r,
+            if app.checkerboard || cb_hov {
+                COL_HI
+            } else {
+                COL_MID
+            },
+            &app.d2d.fonts.small,
+            Align::Right,
+        );
+        app.d2d
+            .draw_switch(cw - 194.0, tb_mid - 11.0, app.checkerboard, cb_hov);
+        app.hit_zones.push(HitZone {
+            rect: cb_hit_r,
+            action: HitAction::ToggleCheckerboard,
+        });
+
+        let cg_lbl_r = RectF::new(cw - 140.0, tb_top, cw - 60.0, tb_top + TOOLBAR_H);
+        let cg_hit_r = RectF::new(cw - 140.0, tb_mid - 15.0, cw - 14.0, tb_mid + 15.0);
+        let cg_hov = app.hover_action == Some(HitAction::ToggleForceCrossGpu);
+        app.d2d.draw_text(
+            "Cross-GPU",
+            cg_lbl_r,
+            if app.force_cross_gpu || cg_hov {
+                COL_HI
+            } else {
+                COL_MID
+            },
+            &app.d2d.fonts.small,
+            Align::Right,
+        );
+        app.d2d
+            .draw_switch(cw - 54.0, tb_mid - 11.0, app.force_cross_gpu, cg_hov);
+        app.hit_zones.push(HitZone {
+            rect: cg_hit_r,
+            action: HitAction::ToggleForceCrossGpu,
+        });
+
+        // Subtle 1px border around child D3D11 SwapChain viewport.
+        let vp = app.viewport_rect_dip();
+        app.d2d.stroke_round_rect(
+            RectF::new(vp.left - 1.0, vp.top - 1.0, vp.right + 1.0, vp.bottom + 1.0),
+            2.0,
+            COL_LINE,
+            1.0,
+        );
+
+        // 4. Bottom Telemetry & Synced Audio Cards (12px radius, COL_WASH + COL_LINE).
+        let by = ch - BOTTOM_H + 8.0;
+        let card_b = ch - 14.0;
+        let split_x = SIDEBAR_W + (cw - SIDEBAR_W) * 0.58;
+        let tel_card = RectF::new(SIDEBAR_W + VIEWPORT_PAD, by, split_x - 6.0, card_b);
+        let aud_card = RectF::new(split_x + 6.0, by, cw - VIEWPORT_PAD, card_b);
+        app.d2d
+            .fill_and_stroke_round_rect(tel_card, 12.0, COL_WASH, COL_LINE);
+        app.d2d
+            .fill_and_stroke_round_rect(aud_card, 12.0, COL_WASH, COL_LINE);
+
+        let toast = app.active_toast().map(str::to_string);
+        app.d2d.draw_text(
+            toast.as_deref().unwrap_or("Stream & GPU Telemetry"),
+            RectF::new(
+                tel_card.left + 14.0,
+                tel_card.top + 8.0,
+                tel_card.right - 14.0,
+                tel_card.top + 26.0,
+            ),
+            if toast.is_some() { COL_ACCENT } else { COL_MID },
+            &app.d2d.fonts.section,
+            Align::Left,
+        );
+
+        let (line1, line2) = if let Some(m) = app.last_meta {
+            let alpha = match m.alpha_mode {
+                AlphaMode::Premultiplied => "Premult",
+                AlphaMode::Straight => "Straight",
+                AlphaMode::Opaque => "Opaque",
+            };
+            let cs = match m.color_space {
+                ColorSpace::Srgb => "sRGB",
+                ColorSpace::LinearSrgb => "Linear",
+                ColorSpace::Hdr10Pq => "HDR10 PQ",
+                ColorSpace::HdrScRgb => "scRGB HDR",
+            };
+            (
+                format!(
+                    "{}×{}  ·  {}  ·  {}  ·  {}",
+                    m.width,
+                    m.height,
+                    dxgi_format_name(m.dxgi_format),
+                    alpha,
+                    cs
+                ),
+                format!(
+                    "{:5.1} FPS  ·  {:4.1} ms avg  ·  {:4.1} ms p99  ·  #{}",
+                    app.telemetry.fps(),
+                    app.telemetry.avg_ms(),
+                    app.telemetry.p99_ms(),
+                    m.frame_number
+                ),
+            )
+        } else {
+            (
+                "No active video frame".to_string(),
+                "Waiting for Laminar v1 or Spout2 stream...".to_string(),
+            )
+        };
+        app.d2d.draw_text(
+            &line1,
+            RectF::new(
+                tel_card.left + 14.0,
+                tel_card.top + 26.0,
+                tel_card.right - 14.0,
+                tel_card.top + 44.0,
+            ),
+            COL_HI,
+            &app.d2d.fonts.mono,
+            Align::Left,
+        );
+        app.d2d.draw_text(
+            &line2,
+            RectF::new(
+                tel_card.left + 14.0,
+                tel_card.top + 44.0,
+                tel_card.right - 14.0,
+                tel_card.top + 62.0,
+            ),
+            COL_EMERALD,
+            &app.d2d.fonts.mono,
+            Align::Left,
+        );
+
+        let sp_r = RectF::new(
+            tel_card.left + 14.0,
+            tel_card.top + 66.0,
+            tel_card.right - 14.0,
+            tel_card.bottom - 24.0,
+        );
+        app.d2d.draw_sparkline(sp_r, app.telemetry.sparkline());
+
+        app.d2d.draw_text(
+            app.gpu_view.adapter_name(),
+            RectF::new(
+                tel_card.left + 14.0,
+                tel_card.bottom - 22.0,
+                tel_card.right - 14.0,
+                tel_card.bottom - 5.0,
+            ),
+            COL_LO,
+            &app.d2d.fonts.small,
+            Align::Left,
+        );
+
+        // Synced Audio Meters card
+        let aud_title = if app.meters.is_active() {
+            format!(
+                "Synced Audio  ·  {} kHz  ·  {} ({} ch)",
+                app.meters.sample_rate() / 1000,
+                channel_layout_label(app.meters.channel_count()),
+                app.meters.channel_count()
+            )
+        } else {
+            "Synced Audio  ·  No signal".to_string()
+        };
+        app.d2d.draw_text(
+            &aud_title,
+            RectF::new(
+                aud_card.left + 14.0,
+                aud_card.top + 8.0,
+                aud_card.right - 14.0,
+                aud_card.top + 26.0,
+            ),
+            COL_MID,
+            &app.d2d.fonts.section,
+            Align::Left,
+        );
+
+        let show_ch = if app.meters.channel_count() > 0 {
+            app.meters.channel_count() as usize
+        } else {
+            2
+        };
+        let avail_h = (aud_card.height() - 36.0).max(20.0);
+        let row_h = (avail_h / show_ch.max(1) as f32).clamp(10.0, 26.0);
+        let bar_h = (row_h - 8.0).max(5.0);
+        let bar_left = aud_card.left + 46.0;
+        let bar_right = aud_card.right - 64.0;
+        let bar_w = (bar_right - bar_left).max(20.0);
+
+        for (c, label) in CHANNEL_LABELS.iter().take(show_ch).enumerate() {
+            let ry = aud_card.top + 30.0 + c as f32 * row_h;
+            let bar_y = ry + (row_h - bar_h) * 0.5;
+            app.d2d.draw_text(
+                label,
+                RectF::new(aud_card.left + 14.0, ry, bar_left - 6.0, ry + row_h),
+                COL_LO,
+                &app.d2d.fonts.small,
+                Align::Left,
+            );
+
+            let track = RectF::new(bar_left, bar_y, bar_right, bar_y + bar_h);
+            app.d2d.fill_round_rect(track, bar_h * 0.5, COL_METER_TRACK);
+
+            let rms_w = (app.meters.rms_norm(c) * bar_w).clamp(0.0, bar_w);
+            if rms_w > 1.0 {
+                let level_col = if app.meters.peak_norm(c) > 0.90 {
+                    COL_EMBER
+                } else if app.meters.peak_norm(c) > 0.72 {
+                    COL_AMBER
+                } else {
+                    COL_EMERALD
+                };
+                app.d2d.fill_round_rect(
+                    RectF::new(bar_left, bar_y, bar_left + rms_w, bar_y + bar_h),
+                    bar_h * 0.5,
+                    level_col,
+                );
+            }
+
+            let hold = app.meters.hold_norm(c);
+            if hold > 0.01 {
+                let hx = bar_left + (hold * (bar_w - 2.0)).clamp(0.0, bar_w - 2.0);
+                app.d2d.fill_round_rect(
+                    RectF::new(hx, bar_y - 1.0, hx + 2.0, bar_y + bar_h + 1.0),
+                    1.0,
+                    COL_HI,
+                );
+            }
+
+            let db = app.meters.peak_db(c);
+            let db_txt = if app.meters.is_active() && db > -59.5 {
+                format!("{db:>5.1}")
+            } else {
+                "-∞".to_string()
+            };
+            app.d2d.draw_text(
+                &db_txt,
+                RectF::new(bar_right + 6.0, ry, aud_card.right - 12.0, ry + row_h),
+                COL_MID,
+                &app.d2d.fonts.mono_small,
+                Align::Right,
+            );
+        }
+
+        app.d2d.end_draw();
     });
+
     unsafe {
         let _ = EndPaint(hwnd, &ps);
     }
-}
-
-fn hit_test(zones: &[HitZone], x: i32, y: i32) -> Option<HitAction> {
-    for z in zones {
-        if x >= z.rect.left && x < z.rect.right && y >= z.rect.top && y < z.rect.bottom {
-            return Some(z.action);
-        }
-    }
-    None
 }
 
 unsafe extern "system" fn view_wndproc(
@@ -1204,12 +921,116 @@ unsafe extern "system" fn main_wndproc(
 ) -> LRESULT {
     match msg {
         WM_ERASEBKGND => LRESULT(1),
-        WM_GETMINMAXINFO => {
-            let mmi = lparam.0 as *mut windows::Win32::UI::WindowsAndMessaging::MINMAXINFO;
-            if !mmi.is_null() {
-                (*mmi).ptMinTrackSize.x = 920;
-                (*mmi).ptMinTrackSize.y = 600;
+        WM_NCCALCSIZE => {
+            if wparam.0 != 0 {
+                if IsZoomed(hwnd).as_bool() {
+                    let params = lparam.0 as *mut NCCALCSIZE_PARAMS;
+                    if !params.is_null() {
+                        let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                        let mut mi = MONITORINFO {
+                            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                            ..Default::default()
+                        };
+                        if GetMonitorInfoW(mon, &mut mi).as_bool() {
+                            (*params).rgrc[0] = mi.rcWork;
+                        }
+                    }
+                }
+                return LRESULT(0);
             }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_NCHITTEST => {
+            let mut pt = POINT {
+                x: (lparam.0 & 0xFFFF) as i16 as i32,
+                y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+            };
+            let _ = ScreenToClient(hwnd, &mut pt);
+            let (scale, cw_dip, ch_dip) = APP.with(|cell| {
+                if let Some(app) = cell.borrow().as_ref() {
+                    (app.dpi_scale(), app.client_w_dip(), app.client_h_dip())
+                } else {
+                    (1.0, 1240.0, 760.0)
+                }
+            });
+            let x = pt.x as f32 / scale;
+            let y = pt.y as f32 / scale;
+            if !IsZoomed(hwnd).as_bool() {
+                let b = RESIZE_BORDER;
+                let left = x < b;
+                let right = x >= cw_dip - b;
+                let top = y < b;
+                let bottom = y >= ch_dip - b;
+                if top && left {
+                    return LRESULT(HTTOPLEFT as isize);
+                }
+                if top && right {
+                    return LRESULT(HTTOPRIGHT as isize);
+                }
+                if bottom && left {
+                    return LRESULT(HTBOTTOMLEFT as isize);
+                }
+                if bottom && right {
+                    return LRESULT(HTBOTTOMRIGHT as isize);
+                }
+                if left {
+                    return LRESULT(HTLEFT as isize);
+                }
+                if right {
+                    return LRESULT(HTRIGHT as isize);
+                }
+                if top {
+                    return LRESULT(HTTOP as isize);
+                }
+                if bottom {
+                    return LRESULT(HTBOTTOM as isize);
+                }
+            }
+            if y < TITLEBAR_H {
+                if x >= cw_dip - CAPTION_BTN_W * 3.0 {
+                    return LRESULT(HTCLIENT as isize);
+                }
+                return LRESULT(HTCAPTION as isize);
+            }
+            LRESULT(HTCLIENT as isize)
+        }
+        WM_GETMINMAXINFO => {
+            let mmi = lparam.0 as *mut MINMAXINFO;
+            if !mmi.is_null() {
+                let scale =
+                    APP.with(|cell| cell.borrow().as_ref().map(|a| a.dpi_scale()).unwrap_or(1.0));
+                (*mmi).ptMinTrackSize.x = (920.0 * scale).round() as i32;
+                (*mmi).ptMinTrackSize.y = (600.0 * scale).round() as i32;
+            }
+            LRESULT(0)
+        }
+        WM_DPICHANGED => {
+            let new_dpi = (wparam.0 & 0xFFFF) as f32;
+            let suggested = lparam.0 as *const RECT;
+            APP.with(|cell| {
+                if let Some(app) = cell.borrow_mut().as_mut() {
+                    app.dpi = new_dpi.max(48.0);
+                    app.d2d.set_dpi(app.dpi);
+                }
+            });
+            if !suggested.is_null() {
+                let r = *suggested;
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND::default(),
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            APP.with(|cell| {
+                if let Some(app) = cell.borrow_mut().as_mut() {
+                    app.layout_child_view();
+                }
+            });
+            let _ = InvalidateRect(hwnd, None, false);
             LRESULT(0)
         }
         WM_SIZE => {
@@ -1217,8 +1038,8 @@ unsafe extern "system" fn main_wndproc(
             let h = ((lparam.0 >> 16) & 0xFFFF) as i32;
             APP.with(|cell| {
                 if let Some(app) = cell.borrow_mut().as_mut() {
-                    app.client_w = w.max(1);
-                    app.client_h = h.max(1);
+                    app.client_w_px = w.max(1);
+                    app.client_h_px = h.max(1);
                     app.layout_child_view();
                 }
             });
@@ -1226,13 +1047,24 @@ unsafe extern "system" fn main_wndproc(
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
-            let x = (lparam.0 & 0xFFFF) as i16 as i32;
-            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            let px = (lparam.0 & 0xFFFF) as i16 as f32;
+            let py = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
             let mut changed = false;
             let mut hit = None;
             APP.with(|cell| {
                 if let Some(app) = cell.borrow_mut().as_mut() {
-                    hit = hit_test(&app.hit_zones, x, y);
+                    if !app.tracking_leave {
+                        let mut tme = TRACKMOUSEEVENT {
+                            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                            dwFlags: TME_LEAVE,
+                            hwndTrack: hwnd,
+                            dwHoverTime: 0,
+                        };
+                        let _ = TrackMouseEvent(&mut tme);
+                        app.tracking_leave = true;
+                    }
+                    let scale = app.dpi_scale();
+                    hit = hit_test(&app.hit_zones, px / scale, py / scale);
                     if hit != app.hover_action {
                         app.hover_action = hit;
                         changed = true;
@@ -1251,13 +1083,30 @@ unsafe extern "system" fn main_wndproc(
             }
             LRESULT(0)
         }
+        WM_MOUSELEAVE_MSG => {
+            let mut changed = false;
+            APP.with(|cell| {
+                if let Some(app) = cell.borrow_mut().as_mut() {
+                    app.tracking_leave = false;
+                    if app.hover_action.is_some() {
+                        app.hover_action = None;
+                        changed = true;
+                    }
+                }
+            });
+            if changed {
+                let _ = InvalidateRect(hwnd, None, false);
+            }
+            LRESULT(0)
+        }
         WM_LBUTTONDOWN => {
-            let x = (lparam.0 & 0xFFFF) as i16 as i32;
-            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            let px = (lparam.0 & 0xFFFF) as i16 as f32;
+            let py = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
             let mut act = None;
             APP.with(|cell| {
                 if let Some(app) = cell.borrow().as_ref() {
-                    act = hit_test(&app.hit_zones, x, y);
+                    let scale = app.dpi_scale();
+                    act = hit_test(&app.hit_zones, px / scale, py / scale);
                 }
             });
             if let Some(a) = act {
@@ -1315,6 +1164,11 @@ fn main() {
     let smoke_exit_ms = parse_smoke_exit_ms();
     let started = Instant::now();
 
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+
     let (device, _ctx, _luid) =
         create_headless_d3d11_device().expect("Failed to initialize D3D11 device");
     let receiver =
@@ -1345,7 +1199,7 @@ fn main() {
             ..Default::default()
         });
 
-        let title = wide("Laminar Monitor v1.2.0 — Plexus Forge");
+        let title = wide(&format!("Laminar Monitor v{APP_VERSION}"));
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             PCWSTR(main_cls.as_ptr()),
@@ -1362,6 +1216,21 @@ fn main() {
         )
         .expect("CreateWindowExW failed");
 
+        let dpi = (GetDpiForWindow(hwnd) as f32).max(96.0);
+        let scale = dpi / 96.0;
+        if (scale - 1.0).abs() > 0.01 {
+            let _ = SetWindowPos(
+                hwnd,
+                HWND::default(),
+                0,
+                0,
+                (1240.0 * scale).round() as i32,
+                (760.0 * scale).round() as i32,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+
+        // Win11 dark mode, rounded corners, subtle charcoal border, and frameless DWM shadow.
         let dark: i32 = 1;
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -1369,15 +1238,46 @@ fn main() {
             (&dark as *const i32).cast(),
             std::mem::size_of::<i32>() as u32,
         );
+        let corner_pref: u32 = DWMWCP_ROUND.0 as u32;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&corner_pref as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        let border_col: u32 = 0x0026_2422; // subtle charcoal BGR
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            (&border_col as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        let margins = MARGINS {
+            cxLeftWidth: 0,
+            cxRightWidth: 0,
+            cyTopHeight: 1,
+            cyBottomHeight: 0,
+        };
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        let _ = SetWindowPos(
+            hwnd,
+            HWND::default(),
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
 
         let mut cr = RECT::default();
         let _ = GetClientRect(hwnd, &mut cr);
-        let cw = (cr.right - cr.left).max(1);
-        let ch = (cr.bottom - cr.top).max(1);
-        let vx = SIDEBAR_W + 14;
-        let vy = TOOLBAR_H + 10;
-        let vw = (cw - SIDEBAR_W - 28).max(1);
-        let vh = (ch - TOOLBAR_H - BOTTOM_H - 20).max(1);
+        let cw_px = (cr.right - cr.left).max(1);
+        let ch_px = (cr.bottom - cr.top).max(1);
+
+        let vx = ((SIDEBAR_W + VIEWPORT_PAD) * scale).round() as i32;
+        let vy = ((TITLEBAR_H + TOOLBAR_H) * scale).round() as i32;
+        let vw = (cw_px - vx - (VIEWPORT_PAD * scale).round() as i32).max(1);
+        let vh = (ch_px - vy - ((BOTTOM_H + 6.0) * scale).round() as i32).max(1);
 
         let view_hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -1398,11 +1298,13 @@ fn main() {
         let _ = SetWindowPos(view_hwnd, HWND_TOP, vx, vy, vw, vh, SWP_NOZORDER);
         let gpu_view = GpuView::new(device, view_hwnd, vw as u32, vh as u32)
             .expect("Failed to initialize D3D11 SwapChain viewport");
+        let d2d = D2dUi::new(dpi).expect("Failed to initialize Direct2D/DirectWrite UI");
 
         let mut state = AppState {
             hwnd,
             view_hwnd,
             gpu_view,
+            d2d,
             receiver,
             streams: Vec::new(),
             selected_name: None,
@@ -1417,11 +1319,12 @@ fn main() {
             toast_until: None,
             hit_zones: Vec::new(),
             hover_action: None,
+            tracking_leave: false,
             last_discovery: Instant::now() - Duration::from_secs(5),
             last_tick: Instant::now(),
-            fonts: Fonts::create(),
-            client_w: cw,
-            client_h: ch,
+            dpi,
+            client_w_px: cw_px,
+            client_h_px: ch_px,
         };
         state.refresh_streams();
         APP.with(|cell| {

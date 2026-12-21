@@ -1,5 +1,5 @@
 /*
- * Laminar C99 / C++ SDK Header (v1.2.0)
+ * Laminar C99 / C++ SDK Header (v1.2.1)
  * Zero-copy GPU video & lock-free synced PCM audio IPC for Windows,
  * with built-in wire-level Spout2 compatibility.
  *

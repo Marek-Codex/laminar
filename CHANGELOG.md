@@ -4,6 +4,16 @@ All notable changes to **Laminar** are documented in this file.
 
 The wire protocol (`Laminar Native v1`) remains backwards-compatible across all `1.x` releases; see [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
+## [1.2.1] — 2026-12-21
+
+### Changed
+- **Laminar Monitor — PlexusOS "Smoke" Redesign (`Direct2D` + `DirectWrite`):**
+  - Replaced GDI chrome with hardware-accelerated anti-aliased **Direct2D + DirectWrite** (`Segoe UI Variable Text` / `Cascadia Mono`), keeping the standalone zero-dependency binary lightweight with `0` Qt6 / `0` Spout DLL dependencies.
+  - Applied the exact **PlexusOS "Smoke"** charcoal palette (`#0B0C0E` ink, `#111215` panel, `#17181C` raised, `#1E2024` lift, `#ECEDEF`/`#A4A7AE`/`#7C8088` text, hairline alpha borders, `#3CA0FF` accent, `#A03CFF`/`#B978FF` violet badges, `#9E0B1F`/`#F0566B` crimson/ember states).
+  - Added frameless Windows 11 custom chrome (`WM_NCCALCSIZE`, `WM_NCHITTEST` resize/drag/Snap, Per-Monitor DPI v2 + `WM_DPICHANGED`, rounded corners, subtle charcoal border) with a 40 px title bar, **PlexusMark** interlocked vector logo, `46×40` caption buttons (crimson close hover), open sidebar, and signature `rounded-tl-2xl` workspace panel.
+  - Added `40×22` pill `Switch` toggles (`Alpha Grid` and `Cross-GPU`), anti-aliased sparkline with soft `#3CA0FF` area fill, and rounded pill audio meter bars with peak-hold ticks.
+  - Updated D3D11 viewport clear color to `#0B0C0E` so letterboxed frames blend seamlessly into the Smoke shell.
+
 ## [1.2.0] — 2026-12-21
 
 ### Added

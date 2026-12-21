@@ -1,4 +1,4 @@
-"""Zero-dependency Python ctypes bindings for Laminar v1.2.0 (laminar.dll).
+"""Zero-dependency Python ctypes bindings for Laminar v1.2.1 (laminar.dll).
 
 Copyright (c) 2026 MarekCodex (Plexus Forge) — MIT License.
 """
@@ -164,7 +164,7 @@ def _load_lib() -> ctypes.CDLL:
 
 def version() -> str:
     raw = _load_lib().laminar_version()
-    return raw.decode("utf-8") if raw else "1.2.0"
+    return raw.decode("utf-8") if raw else "1.2.1"
 
 
 def now_ns() -> int:
