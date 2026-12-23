@@ -4,6 +4,14 @@ All notable changes to **Laminar** are documented in this file.
 
 The wire protocol (`Laminar Native v1`) remains backwards-compatible across all `1.x` releases; see [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
+## [1.2.2] — 2026-12-23
+
+### Changed & Fixed
+- **OBS Studio 33+ flattened packaging:** Switched OBS plugin ZIP/installer output to `obs-laminar\obs-laminar.dll` + `data\` (no `bin\64bit\`).
+- **Safe upgrade cleanup:** `install.ps1` and the Inno Setup installer detect and safely remove obsolete legacy `bin\64bit\` files after successful installation (with OBS closed).
+- **Portable OBS documentation:** Updated `README.md` ZIP instructions for both standard (`C:\ProgramData\obs-studio\plugins\`) and portable (`<OBS root>\plugins\`) OBS installs.
+- **Hygiene:** Removed local workstation path references from `laminar-monitor` design-token comments.
+
 ## [1.2.1] — 2026-12-21
 
 ### Changed

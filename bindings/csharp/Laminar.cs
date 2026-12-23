@@ -1,4 +1,4 @@
-// Single-file C# / .NET / Unity P/Invoke bindings for Laminar v1.2.1 (laminar.dll).
+// Single-file C# / .NET / Unity P/Invoke bindings for Laminar v1.2.2 (laminar.dll).
 // Zero external dependencies. Drop directly into a .NET project or Unity Assets/Plugins folder.
 //
 // Copyright (c) 2026 MarekCodex (Plexus Forge) — MIT License.
@@ -182,7 +182,7 @@ namespace PlexusForge.Laminar
 
     public static class LaminarApi
     {
-        public static string Version => Marshal.PtrToStringUTF8(Native.laminar_version()) ?? "1.2.1";
+        public static string Version => Marshal.PtrToStringUTF8(Native.laminar_version()) ?? "1.2.2";
         public static ulong NowNs() => Native.laminar_now_ns();
         public static uint CleanOrphans() => Native.laminar_clean_orphans();
 

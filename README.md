@@ -44,9 +44,13 @@ A zero-copy Windows GPU video and lock-free synced PCM audio IPC framework, mult
 
 ### Installation
 
-1. **Windows Installer (Recommended):** Download **`obs-laminar-1.2.1-windows-x64-installer.exe`** from [Releases](https://github.com/Marek-Codex/laminar/releases), close OBS Studio, and run it.
+1. **Windows Installer (Recommended):** Download **`obs-laminar-1.2.2-windows-x64-installer.exe`** from [Releases](https://github.com/Marek-Codex/laminar/releases), close OBS Studio, and run it.
    - Installs both the OBS Studio 33+ plugin and **Laminar Monitor** (with a Start Menu shortcut under *Plexus Forge*), detects running OBS, and registers cleanly in Windows **Installed Apps**.
-2. **Portable ZIPs:** Close OBS and extract **`obs-laminar-1.2.1-windows-x64.zip`** into `C:\ProgramData\obs-studio\plugins\`, or grab standalone **`laminar-monitor-1.2.1-windows-x64.zip`**.
+2. **Portable ZIPs:** Close OBS Studio and extract **`obs-laminar-1.2.2-windows-x64.zip`** into:
+   - **Standard Windows OBS:** `C:\ProgramData\obs-studio\plugins\` → `C:\ProgramData\obs-studio\plugins\obs-laminar\obs-laminar.dll` + `data\`
+   - **Portable OBS (`portable_mode` / `--portable`):** `<OBS root>\plugins\` *(portable OBS ignores `ProgramData`)*
+   - If upgrading via ZIP from an older release, delete any legacy `obs-laminar\bin\64bit\` folder after extracting so OBS loads only the new flattened DLL without a legacy warning.
+   - Or grab standalone **`laminar-monitor-1.2.2-windows-x64.zip`** for the GPU/audio inspector.
 
 ### What You Get Inside OBS
 
@@ -90,7 +94,7 @@ Measured locally with `.\laminar-cli.exe bench --frames 500` on **NVIDIA GeForce
 
 ## For Developers (Multi-Language SDK)
 
-Download **`laminar-sdk-1.2.1-windows-x64.zip`** from [Releases](https://github.com/Marek-Codex/laminar/releases). It includes `laminar.dll`, `laminar.dll.lib`, `laminar-cli.exe`, `laminar-monitor.exe`, C99 & C++17 headers, a relocatable CMake config, C#/.NET/Unity & Python bindings, runnable examples, and the frozen wire protocol spec.
+Download **`laminar-sdk-1.2.2-windows-x64.zip`** from [Releases](https://github.com/Marek-Codex/laminar/releases). It includes `laminar.dll`, `laminar.dll.lib`, `laminar-cli.exe`, `laminar-monitor.exe`, C99 & C++17 headers, a relocatable CMake config, C#/.NET/Unity & Python bindings, runnable examples, and the frozen wire protocol spec.
 
 - **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 - **Integration Guide:** [docs/INTEGRATION.md](docs/INTEGRATION.md)

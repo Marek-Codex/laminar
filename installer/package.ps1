@@ -1,10 +1,14 @@
+[CmdletBinding()]
+param(
+    [switch]$SkipBuild
+)
+
 $ErrorActionPreference = "Stop"
 
 $Root = Split-Path -Parent $PSScriptRoot
-$Version = "1.2.1"
+$Version = "1.2.2"
 $StageRoot = Join-Path $Root "dist\stage"
 $PluginStage = Join-Path $StageRoot "obs-laminar"
-$BinStage = Join-Path $PluginStage "bin\64bit"
 $LocaleStage = Join-Path $PluginStage "data\locale"
 $SdkStage = Join-Path $StageRoot "laminar-sdk"
 $MonitorStage = Join-Path $StageRoot "laminar-monitor"
@@ -13,20 +17,26 @@ $SdkInclude = Join-Path $SdkStage "include"
 $SdkLib = Join-Path $SdkStage "lib"
 $DistDir = Join-Path $Root "dist"
 
-Write-Host "==> Building release artifacts (obs-laminar Qt6 plugin + laminar.dll + laminar-cli.exe + laminar-monitor.exe)..."
-& (Join-Path $Root "scripts\build.ps1") -SkipTests
-if ($LASTEXITCODE -ne 0) { throw "Release build failed" }
+$ObsPluginDll = Join-Path $Root ".build\msvc\obs-laminar.dll"
+$ReleaseDir = Join-Path $Root "target\x86_64-pc-windows-msvc\release"
+
+if (-not $SkipBuild) {
+    Write-Host "==> Building release artifacts (obs-laminar Qt6 plugin + laminar.dll + laminar-cli.exe + laminar-monitor.exe)..."
+    & (Join-Path $Root "scripts\build.ps1") -SkipTests
+    if ($LASTEXITCODE -ne 0) { throw "Release build failed" }
+}
+foreach ($req in @($ObsPluginDll, (Join-Path $ReleaseDir "laminar.dll"), (Join-Path $ReleaseDir "laminar-cli.exe"), (Join-Path $ReleaseDir "laminar-monitor.exe"))) {
+    if (-not (Test-Path $req)) { throw "Missing required release binary: $req" }
+}
 
 Write-Host "==> Staging OBS plugin, Monitor, and SDK layouts..."
 if (Test-Path $StageRoot) { Remove-Item -Recurse -Force $StageRoot }
 if (Test-Path $DistDir) {
     Get-ChildItem -Path $DistDir -File | Where-Object { $_.Extension -in ".zip", ".exe" -or $_.Name -eq "SHA256SUMS.txt" } | Remove-Item -Force
 }
-New-Item -ItemType Directory -Force -Path $BinStage, $LocaleStage, $MonitorStage, $SdkBin, $SdkInclude | Out-Null
+New-Item -ItemType Directory -Force -Path $PluginStage, $LocaleStage, $MonitorStage, $SdkBin, $SdkInclude | Out-Null
 
-$ObsPluginDll = Join-Path $Root ".build\msvc\obs-laminar.dll"
-$ReleaseDir = Join-Path $Root "target\x86_64-pc-windows-msvc\release"
-Copy-Item $ObsPluginDll (Join-Path $BinStage "obs-laminar.dll") -Force
+Copy-Item $ObsPluginDll (Join-Path $PluginStage "obs-laminar.dll") -Force
 Copy-Item (Join-Path $Root "data\locale\en-US.ini") (Join-Path $LocaleStage "en-US.ini") -Force
 Copy-Item (Join-Path $Root "LICENSE") (Join-Path $StageRoot "LICENSE") -Force
 
@@ -72,7 +82,7 @@ if (-not $Dumpbin) {
 }
 
 if ($Dumpbin) {
-    $ObsDllPath = Join-Path $BinStage "obs-laminar.dll"
+    $ObsDllPath = Join-Path $PluginStage "obs-laminar.dll"
     $ObsExports = & $Dumpbin /NOLOGO /EXPORTS $ObsDllPath
     $RequiredObsExports = @(
         "obs_module_set_pointer",
@@ -174,6 +184,8 @@ if (-not $Iscc) { throw "Inno Setup 6 (ISCC.exe) not found" }
 
 & $Iscc "/DAppVersion=$Version" "/DStageRoot=$StageRoot" "/DOutputDir=$DistDir" (Join-Path $PSScriptRoot "obs-laminar.iss")
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+
+if (Test-Path $StageRoot) { Remove-Item -Recurse -Force $StageRoot }
 
 Write-Host "==> Writing SHA256SUMS.txt..."
 $InstallerPath = Join-Path $DistDir "obs-laminar-$Version-windows-x64-installer.exe"

@@ -1,6 +1,6 @@
-# Laminar SDK Integration Guide (`v1.2.1`)
+# Laminar SDK Integration Guide (`v1.2.2`)
 
-Download **`laminar-sdk-1.2.1-windows-x64.zip`** from [Releases](https://github.com/Marek-Codex/laminar/releases) and extract it anywhere in your project.
+Download **`laminar-sdk-1.2.2-windows-x64.zip`** from [Releases](https://github.com/Marek-Codex/laminar/releases) and extract it anywhere in your project.
 
 ## SDK Layout
 

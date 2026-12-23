@@ -40,7 +40,7 @@ pub const fn rgb(r: u8, g: u8, b: u8) -> D2D1_COLOR_F {
     rgba(r, g, b, 1.0)
 }
 
-// Exact PlexusOS "Smoke" design tokens (Y:\New_PlexusOS\packages\ui\src\tokens.css).
+// PlexusOS "Smoke" design tokens.
 pub const COL_INK: D2D1_COLOR_F = rgb(0x0B, 0x0C, 0x0E);
 pub const COL_PANEL: D2D1_COLOR_F = rgb(0x11, 0x12, 0x15);
 pub const COL_RAISED: D2D1_COLOR_F = rgb(0x17, 0x18, 0x1C);
@@ -511,7 +511,7 @@ impl D2dUi {
         }
     }
 
-    /// Two interlocked open-gap frames from `Y:\New_PlexusOS\packages\ui\src\shell.tsx`.
+    /// Two interlocked open-gap frames from the PlexusOS shell emblem.
     pub fn draw_plexus_mark(&self, x: f32, y: f32, size: f32) {
         let Some(ref rt) = self.rt else {
             return;
@@ -698,7 +698,7 @@ impl D2dUi {
         );
     }
 
-    /// Exact 40x22 pill Switch from `Y:\New_PlexusOS\packages\ui\src\controls.tsx`.
+    /// 40x22 pill Switch matching PlexusOS controls.
     pub fn draw_switch(&self, x: f32, y: f32, on: bool, hovered: bool) {
         let track = RectF::new(x, y, x + 40.0, y + 22.0);
         if on {
